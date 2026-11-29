@@ -618,6 +618,14 @@ export class SqliteAttemptRepository {
     }));
   }
 
+  async selectableReportAttemptIds(teamId: string, filters: AttemptReportFilters = {}, latestPerPlayer = false): Promise<string[]> {
+    const where = reportWhere(teamId, filters);
+    const rows = await this.database.all<{id:string}>(latestPerPlayer
+      ? `WITH ranked AS (SELECT a.id,a.lifecycle_status,ROW_NUMBER() OVER (PARTITION BY a.player_id ORDER BY a.created_at DESC,a.id DESC) AS rank FROM attempts a ${reportFilterJoins(filters)} WHERE ${where.clause}) SELECT id FROM ranked WHERE rank=1 AND lifecycle_status<>'incomplete'`
+      : `SELECT a.id FROM attempts a ${reportFilterJoins(filters)} WHERE ${where.clause} AND a.lifecycle_status<>'incomplete'`, where.params);
+    return rows.map(row => row.id);
+  }
+
   async listLatestPerPlayer(
     teamId: string,
     limit: number,

@@ -507,3 +507,197 @@ body.training-redesign-open #coachResultsWorkspace .training-priority-table {min
 body.training-redesign-open #coachResultsWorkspace .training-priority-table :is(th,td) {white-space:normal;overflow-wrap:anywhere;}
 body.training-redesign-open #coachResultsWorkspace .training-priority-table :is(th,td):first-child {width:40%;}
 body.training-redesign-open #coachResultsWorkspace .training-priority-table :is(th,td):last-child {width:20px;}
+
+/* Selection and opening a practice have distinct controls. */
+body.training-redesign-open .training-practice-table.has-selection th:first-child{width:44px;}
+body.training-redesign-open .training-practice-table.has-selection th:nth-child(2){width:34%;}
+body.training-redesign-open .training-practice-table.has-selection th:nth-child(3){width:26%;}
+.training-practice-table .practice-select-cell{width:44px;padding-inline:12px;text-align:center;vertical-align:middle;}
+.training-practice-table .practice-select-cell input{width:18px;height:18px;min-height:18px;margin:0;accent-color:var(--selection-border);cursor:pointer;}
+body.training-redesign-open .training-practice-table tbody tr.practice-row-selected>td{background:var(--selection-background)!important;}
+
+.attempt-bulk-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:12px;}
+.coach-results-table .attempt-select-cell{width:44px;padding-inline:12px;vertical-align:middle;text-align:center;}
+.coach-results-table .attempt-select-cell input{width:18px;height:18px;min-height:18px;margin:0;accent-color:var(--selection-border);cursor:pointer;}
+.training-attempt-row.attempt-row-selected>td{background:var(--selection-background)!important;}
+
+/* Compact details above a stable, two-panel practice situation picker. */
+body.training-redesign-open #coachPracticeView .practice-builder-overview{align-items:start;gap:16px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid{align-items:start;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid>.field{align-self:start;align-content:start;}
+body.training-redesign-open #practiceTitle{height:44px;min-height:44px;align-self:start;}
+body.training-redesign-open #practiceAssignmentForm textarea{min-height:68px;resize:vertical;}
+body.training-redesign-open #practiceAssignmentForm .practice-builder-details{gap:10px;}
+body.training-redesign-open #practicePlayerChoices{max-height:185px;overflow:auto;align-content:start;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px;align-items:start;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace section{min-width:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace h4{margin:0 0 6px;font-size:15px;color:var(--text-primary);}
+body.training-redesign-open #practiceAssignmentForm :is(.practice-picker-hint,#practiceQueueCount,.practice-queue-empty){margin:0 0 12px;font-size:13px;color:var(--text-secondary);}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-filters{grid-template-columns:repeat(2,minmax(0,1fr));}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-filters .field:first-child{grid-column:1/-1;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choices{max-height:min(44dvh,440px);min-height:200px;align-content:start;scrollbar-gutter:stable;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice strong{white-space:normal;overflow:visible;text-overflow:clip;font-size:13px;line-height:1.4;}
+body.training-redesign-open #practiceAssignmentForm .practice-order{border-left:1px solid var(--border);padding-left:20px;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue{max-height:min(52dvh,520px);overflow:auto;list-style:none;padding:0;margin:0;scrollbar-gutter:stable;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:start;gap:8px;padding:12px 0;margin:0;border-bottom:1px solid var(--border);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li>span{width:auto;display:block;font-size:13px;line-height:1.5;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-position{font-weight:700;color:var(--text-secondary);}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions{grid-column:2;display:flex;gap:6px;flex-wrap:wrap;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions button{min-width:40px;min-height:40px;margin:0;padding:6px 10px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-actions{align-items:center;gap:10px;}
+body.training-redesign-open #practiceAssignmentForm .practice-readiness{flex:1 1 280px;margin-right:auto;}
+body.training-redesign-open #practiceAssignmentForm .practice-readiness p{margin:0;line-height:1.45;font-size:13px;}
+body.training-redesign-open #practiceReadinessSummary{font-weight:650;color:var(--text-primary);}
+body.training-redesign-open #practiceReadinessHelp{color:var(--text-secondary);}
+body.training-redesign-open #practiceFormFeedback{color:var(--error);margin-top:4px!important;}
+body.training-redesign-open #practiceAssignmentForm .practice-needs-attention,body.training-redesign-open #practiceAssignmentForm [aria-invalid=true]{border-color:var(--error);}
+.practice-menu-group{display:grid;gap:2px;text-align:left;}
+.practice-menu-group+.practice-menu-group{margin-top:8px;padding-top:8px;border-top:1px solid var(--border);}
+.practice-menu-label{padding:4px 10px;font-size:11px;color:var(--text-secondary);font-weight:650;}
+.practice-menu-group button{width:100%;text-align:left;white-space:normal;display:block;}
+.practice-menu-group button small{display:block;font-size:11px;color:var(--text-secondary);font-weight:400;line-height:1.4;margin-top:2px;}
+.practice-saved-badge{display:inline-block;margin-left:10px;padding:2px 6px;font-size:11px;font-weight:600;border-radius:4px;background:var(--selection-background);color:var(--text-primary);}
+.training-practice-table tr[data-saved-practice]:not([data-saved-practice=""])>td{background:var(--selection-background);}
+@media(max-width:900px){
+ body.training-redesign-open #coachPracticeView .practice-builder-overview{grid-template-columns:minmax(0,1fr);}
+ body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace{grid-template-columns:minmax(0,1fr);}
+ body.training-redesign-open #practiceAssignmentForm .practice-order{border-left:0;border-top:1px solid var(--border);padding:16px 0 0;}
+ body.training-redesign-open #practiceAssignmentForm .practice-readiness{flex-basis:100%;}
+}
+
+body.training-redesign-open #practiceAssignmentForm .practice-hidden-selection{padding:10px 12px;margin-bottom:12px;border:1px solid var(--warning);border-radius:8px;background:var(--surface-raised);}
+body.training-redesign-open #practiceAssignmentForm .practice-hidden-selection[hidden]{display:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-hidden-selection p{margin:0 0 6px;font-size:13px;color:var(--text-primary);}
+body.training-redesign-open #practiceAssignmentForm .practice-hidden-selection button{min-height:40px;font-size:13px;white-space:normal;text-align:left;}
+body.training-redesign-open #practiceAssignmentForm .practice-filtered-badge{display:block;font-size:11px;font-weight:650;color:var(--warning);margin-top:4px;}
+body.training-redesign-open #practiceAssignmentForm .practice-filtered-badge[hidden]{display:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle){grid-template-columns:40px 22px minmax(0,1fr);position:relative;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-drag-handle{width:40px;min-width:40px;min-height:44px;padding:8px;margin:0;grid-column:1;grid-row:1/3;align-self:start;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle) .practice-queue-actions{grid-column:3;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li.practice-dragging{opacity:.55;background:var(--selection-background);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li.practice-drop-before{box-shadow:inset 0 3px var(--accent-primary);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li.practice-drop-after{box-shadow:inset 0 -3px var(--accent-primary);}
+/* Date controls share the label row, keeping the inputs aligned. */
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid{grid-template-columns:minmax(0,1fr) minmax(225px,.65fr);}
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid>.field>span{display:flex;align-items:center;min-height:32px;}
+body.training-redesign-open #practiceAssignmentForm .practice-due-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;}
+body.training-redesign-open #practiceAssignmentForm .practice-due-heading label{white-space:nowrap;font-size:13px;font-weight:var(--weight-control);color:var(--text-secondary);}
+body.training-redesign-open #practiceAssignmentForm #practiceDueStatus{font:inherit;}
+body.training-redesign-open #practiceAssignmentForm #practiceRemoveDueDate{min-height:28px;height:28px;padding:3px 6px;font-size:12px;white-space:nowrap;}
+@media(max-width:600px){body.training-redesign-open #practiceAssignmentForm .practice-form-grid{grid-template-columns:minmax(0,1fr);}}
+
+/* Compact builder sections use the shared light workspace treatment. */
+body.training-redesign-open #practiceAssignmentForm{padding:16px;gap:12px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-heading{gap:12px;}
+body.training-redesign-open #practiceAssignmentForm .practice-builder-overview{gap:12px;}
+body.training-redesign-open #practiceAssignmentForm .practice-choice-group{padding:12px;border:0;border-top:1px solid var(--border);border-radius:0;background:transparent;}
+body.training-redesign-open #practiceAssignmentForm .practice-builder-details{gap:8px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid{gap:10px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid>.field{gap:4px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-grid>.field>span,body.training-redesign-open #practiceAssignmentForm .practice-due-heading{min-height:28px;}
+body.training-redesign-open #practiceAssignmentForm textarea{min-height:60px;}
+body.training-redesign-open #practiceAssignmentForm .practice-list-heading{align-items:center;gap:8px;margin-bottom:6px;}
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices{grid-template-columns:minmax(0,1fr);gap:2px;max-height:180px;}
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices label{padding:6px 8px;min-height:36px;box-sizing:border-box;gap:8px;background:transparent;font-weight:600;}
+body.training-redesign-open #practiceAssignmentForm .practice-builder-situations{background:transparent;padding:0;border:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace{gap:12px;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace>section{padding:12px;border-radius:0;background:transparent;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace .practice-order{border:0;border-left:1px solid var(--border);padding:12px;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li{padding:8px 0;gap:6px;align-items:start;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions{align-items:center;align-self:start;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions button{height:36px;min-height:36px;font-size:12px;padding:6px 10px;}
+.practice-keyboard-help{display:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-order:has(.practice-drag-handle:focus-visible) .practice-keyboard-help{display:block;margin:0 0 10px;font-size:12px;color:var(--text-secondary);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li.practice-keyboard-picked{outline:2px solid var(--focus-ring);outline-offset:-2px;background:var(--selection-background);}
+
+@media(max-width:900px){body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace .practice-order{border-left:0;border-top:1px solid var(--border);}}
+
+/* Keep the builder on the same open workspace surface as other Training pages. */
+body.training-redesign-open #practiceAssignmentForm{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;gap:20px;}
+body.training-redesign-open #practiceAssignmentForm .practice-form-heading{display:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-choice-group{padding:0;border:0;min-width:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-choice-group>legend{padding:0;margin-bottom:12px;font-size:16px;font-weight:700;color:var(--text-primary);}
+body.training-redesign-open #practiceAssignmentForm .practice-builder-overview{gap:24px;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace>section{padding:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace .practice-order{padding:0 0 0 20px;}
+body.training-redesign-open #practiceAssignmentForm :is(input:not([type=checkbox]),select){height:44px;min-height:44px;box-sizing:border-box;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choices{gap:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice{padding:10px 0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:var(--surface);min-height:60px;box-sizing:border-box;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li{align-items:center;min-height:60px;padding:10px 0;box-sizing:border-box;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle){grid-template-columns:40px 20px minmax(0,1fr) 40px;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-drag-handle{grid-row:1;align-self:center;min-height:40px;height:40px;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle) .practice-queue-actions{grid-column:4;grid-row:1;align-self:center;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions button{display:flex;align-items:center;justify-content:center;width:40px;height:40px;min-height:40px;padding:8px;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-name{min-width:0;}
+@media(max-width:900px){body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace .practice-order{padding:16px 0 0;}}
+
+/* Practice order follows the library reorder list treatment. */
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue{border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);scrollbar-gutter:auto;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue:empty{display:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li{min-height:60px;padding:10px 12px;gap:10px;background:var(--surface);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:last-child{border-bottom:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-drag-handle{border-color:transparent;background:transparent;box-shadow:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-drag-handle:hover{background:var(--selection-background);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-queue-position{font-weight:400;text-align:center;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-queue-actions button:hover{color:var(--error);border-color:var(--error);}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li.practice-dragging,body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li.practice-keyboard-picked{background:var(--selection-background);}
+
+/* Guided practice creation keeps selection and final review separate. */
+body.training-redesign-open #practiceAssignmentForm .practice-steps{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px;}
+body.training-redesign-open #practiceAssignmentForm .practice-steps button{border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface);color:var(--text-secondary);padding:10px 14px;min-height:44px;font:inherit;cursor:pointer;}
+body.training-redesign-open #practiceAssignmentForm .practice-steps button[aria-current=step]{background:var(--selection-background);border-color:var(--selection-border);color:var(--text-primary);font-weight:700;}
+body.training-redesign-open #practiceStepTitle{margin:0;font-size:20px;color:var(--text-primary);}
+body.training-redesign-open #practiceAssignmentForm [data-practice-panel].hidden{display:none!important;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-workspace{grid-template-columns:minmax(0,1fr);}
+body.training-redesign-open #practiceAssignmentForm .practice-review .practice-order{border:0;padding:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-review-details{padding:12px 16px;margin-bottom:20px;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);}
+body.training-redesign-open #practiceAssignmentForm .practice-review-details p{margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap;}
+body.training-redesign-open #practiceAssignmentForm .practice-review-details p:first-child{font-weight:700;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle){grid-template-columns:40px 28px minmax(0,1fr) auto;}
+body.training-redesign-open #practiceAssignmentForm .practice-selected-queue .practice-queue-actions{flex-wrap:nowrap;gap:6px;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions button:disabled{opacity:.4;cursor:default;}
+body.training-redesign-open #practiceAssignmentForm .practice-queue-actions button[data-queue-shift]:hover:not(:disabled){color:var(--text-primary);border-color:var(--text-secondary);}
+body.training-redesign-open #practiceAssignmentForm .practice-review .practice-selected-queue{max-height:none;}
+@media(max-width:600px){
+ body.training-redesign-open #practiceAssignmentForm .practice-steps{display:grid;grid-template-columns:minmax(0,1fr);}
+ body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle){grid-template-columns:40px 22px minmax(0,1fr);}
+ body.training-redesign-open #practiceAssignmentForm .practice-selected-queue li:has(.practice-drag-handle) .practice-queue-actions{grid-column:3;grid-row:2;}
+}
+
+/* Give guided-flow secondary actions and the footer a clear surface. */
+body.training-redesign-open #practiceWorkspace :is(#practiceBuilderBack,#practiceSelectTeam,#practiceRemoveDueDate,[data-practice-show-selected],.practice-footer-buttons .btn-ghost){background:var(--surface);border:1px solid var(--border-emphasis);color:var(--text-primary);}
+body.training-redesign-open #practiceWorkspace :is(#practiceBuilderBack,#practiceSelectTeam,#practiceRemoveDueDate,[data-practice-show-selected],.practice-footer-buttons .btn-ghost):hover:not(:disabled){background:var(--surface-hover);border-color:var(--text-secondary);}
+body.training-redesign-open #practiceAssignmentForm .practice-form-actions{padding:16px;margin:4px 0 12px;border:1px solid var(--border);border-radius:var(--radius-panel);box-shadow:0 2px 6px #00000008;bottom:12px;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;}
+body.training-redesign-open #practiceAssignmentForm .practice-readiness{flex:1 1 300px;min-width:0;margin:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-footer-buttons{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;flex:0 1 auto;}
+body.training-redesign-open #practiceAssignmentForm .practice-footer-buttons button{min-height:40px;margin:0;padding:10px 14px;font-size:14px;line-height:20px;box-sizing:border-box;border-radius:var(--radius-control);}
+@media(max-width:700px){body.training-redesign-open #practiceAssignmentForm .practice-footer-buttons{width:100%;}body.training-redesign-open #practiceAssignmentForm .practice-form-actions{padding:12px;}}
+
+/* Situation selection shares the Manage library column layout. */
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choices{display:block;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);padding:0;overflow:auto;scrollbar-gutter:auto;max-height:min(58dvh,600px);}
+body.training-redesign-open #practiceAssignmentForm :is(.practice-picker-columns,.practice-situation-choice){display:grid;grid-template-columns:28px minmax(220px,1.2fr) minmax(115px,.4fr) minmax(200px,1.4fr);gap:16px;align-items:center;padding:12px;min-width:720px;box-sizing:border-box;}
+body.training-redesign-open #practiceAssignmentForm .practice-picker-columns{position:sticky;top:0;z-index:1;background:var(--training-table-header);color:#fff;font-size:13px;font-weight:600;min-height:44px;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice{min-height:46px;cursor:pointer;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice.hidden{display:none;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice:last-child{border-bottom:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice:hover{background:var(--surface-hover);}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice:has(input:checked){background:var(--selection-background);}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice input{margin:0;}
+body.training-redesign-open #practiceAssignmentForm .practice-situation-choice strong{font-weight:400;font-size:14px;}
+body.training-redesign-open #practiceAssignmentForm :is(.practice-picker-difficulty,.practice-picker-category){font-size:14px;line-height:1.45;color:var(--text-primary);}
+body.training-redesign-open #practiceAssignmentForm .practice-picker-name small:empty{display:none;}
+
+/* Put game conditions alongside each selectable situation. */
+body.training-redesign-open #practiceAssignmentForm :is(.practice-picker-columns,.practice-situation-choice){grid-template-columns:28px minmax(260px,2fr) minmax(125px,.65fr) minmax(150px,.85fr) 50px minmax(115px,.65fr);min-width:980px;}
+body.training-redesign-open #practiceAssignmentForm :is(.practice-picker-ball,.practice-picker-runners,.practice-picker-outs){font-size:14px;line-height:1.45;color:var(--text-primary);}
+body.training-redesign-open #practiceAssignmentForm .practice-picker-name small{display:block;color:var(--text-secondary);font-size:12px;line-height:1.45;margin-top:3px;white-space:normal;}
+body.training-redesign-open #practiceAssignmentForm .practice-picker-name small:empty{display:none;}
+
+/* Show a full team roster in two columns without nested scrolling. */
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;max-height:none;overflow:visible;align-content:start;}
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices label{display:flex;align-items:center;min-width:0;min-height:32px;padding:4px 8px;margin:0;line-height:1.4;}
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices label input{flex:0 0 auto;}
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices label span{min-width:0;overflow-wrap:anywhere;}
+body.training-redesign-open #practiceAssignmentForm #practicePlayerChoices label:has(input:checked){background:var(--selection-background);border-radius:var(--radius-control);}
+
+body.training-redesign-open #practiceNameError{color:var(--error);font-size:12px;}

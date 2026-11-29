@@ -577,7 +577,7 @@
     dialog.append(heading);if(context)dialog.append(directoryElement('p',context,'org-dialog-context'));
     const content=directoryElement('div','','org-dialog-content');dialog.append(content);
     document.body.append(dialog);
-    dialog.addEventListener('close',()=>{dialog.remove();if(opener?.isConnected)opener.focus();else (document.querySelector('#adminTeamRecords .admin-team-view:not(.hidden) button.org-menu-trigger')||byId('adminDirectoryTitle'))?.focus();});
+    dialog.addEventListener('close',()=>{dialog.remove();if(opener?.isConnected)opener.focus({preventScroll:true});else (document.querySelector('#adminTeamRecords .admin-team-view:not(.hidden) button.org-menu-trigger')||byId('adminDirectoryTitle'))?.focus();});
     dialog.showModal();return {dialog,content};
   }
   function dialogField(form,label,type='text',value='') {
@@ -2030,7 +2030,50 @@
     staffCreate.querySelector('input').focus();
   });
 
+  function highlightCreatedDirectoryRecord(name){
+    const row=[...byId('adminWorkspaceDirectory').querySelectorAll('tbody tr')].find(row=>[...row.querySelectorAll('td')].some(cell=>cell.textContent.trim()===name));
+    if(row){row.classList.add('org-created-row');setTimeout(()=>row.classList.remove('org-created-row'),8000);}
+  }
+  function openDirectoryCreation(action){
+    const organization=action==='create_organization';
+    const parentId=directoryScope?.organizationId;
+    const parent=directory.organizations.find(item=>item.id===parentId);
+    const {dialog,content}=orgDialog(organization?'New organization':'New region',organization?'':`Organization: ${parent?.name||''}`);
+    let name;
+    const {form,status}=dialogForm(dialog,content,organization?'Create organization':'Create region',async()=>{
+      const value=name.value.trim();
+      if(!value){status.textContent='Enter a name.';return false;}
+      await diqApiRequest('admin/workspace-directory',{method:'POST',body:JSON.stringify({action,name:value,...(!organization?{organizationId:parentId}:{})})});
+      await loadWorkspaceDirectory();
+      directoryStatus.textContent=organization?'Organization created.':'Region created.';
+      highlightCreatedDirectoryRecord(value);
+      return true;
+    });
+    const fields=directoryElement('div','','org-dialog-fields');form.prepend(fields);
+    name=dialogField(fields,organization?'Organization name':'Region name');name.required=true;name.maxLength=120;name.pattern='.*\\S.*';name.title='Enter a name containing more than spaces.';name.focus({preventScroll:true});
+  }
+  function openTeamCreation(){
+    const regionId=directoryScope?.regionId;
+    const {dialog,content}=orgDialog('New team',regionId?regionPath(regionId):'Unassigned team');
+    let name,season;
+    const {form,status}=dialogForm(dialog,content,'Create team',async()=>{
+      const value=name.value.trim(),seasonValue=season.value.trim();
+      if(!value||!seasonValue){status.textContent='Enter a team name and initial season.';return false;}
+      await diqApiRequest('admin/teams',{method:'POST',body:JSON.stringify({name:value,seasonName:seasonValue,regionId})});
+      await loadAdminData(teamSelect?.value||'');
+      await loadWorkspaceDirectory();
+      directoryStatus.textContent='Team created.';
+      highlightCreatedDirectoryRecord(value);
+      return true;
+    });
+    const fields=directoryElement('div','','org-dialog-fields');form.prepend(fields);
+    name=dialogField(fields,'Team name');name.required=true;name.maxLength=100;name.placeholder='e.g., 14U Black';
+    season=dialogField(fields,'Initial season');season.required=true;season.maxLength=120;season.placeholder='e.g., Spring 2027';
+    [name,season].forEach(input=>{input.pattern='.*\\S.*';input.title='Enter a value containing more than spaces.';});
+    name.focus({preventScroll:true});
+  }
   function showDirectoryForm(action, scope) {
+    if(action==='create_organization'||action==='create_region'){openDirectoryCreation(action);return;}
     directoryStatus.textContent = '';
     directoryForm.replaceChildren();
     directoryForm.dataset.action = action;
@@ -2765,14 +2808,7 @@
     );
   });
 
-  byId('adminNewTeamBtn')?.addEventListener('click', () => {
-    creatingTeam = true;
-    if (teamSelect) teamSelect.value = '';
-    renderSelectedTeam();
-    renderWorkspaceDirectory();
-    void loadSeasonData('');
-    teamName?.focus();
-  });
+  byId('adminNewTeamBtn')?.addEventListener('click', openTeamCreation);
 
   byId('adminTeamCancelCreateBtn')?.addEventListener('click', () => {
     creatingTeam = false;

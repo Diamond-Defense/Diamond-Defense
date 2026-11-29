@@ -1242,6 +1242,8 @@ function computeRosterPlayerId(teamObj, playerObj){
   }
 
   let practiceQueue = [];
+  let practiceQueueDrag=null,practiceQueueDragFrame=0,practiceQueueKeyboard=null;
+  let practiceRecentlySavedId='';
   let practiceFormBaseline=null;
   function practiceFormSnapshot(){
     return JSON.stringify({title:practiceTitle?.value||'',instructions:practiceInstructions?.value||'',dueAt:practiceDueAt?.value||'',players:[...(practicePlayerChoices?.querySelectorAll('input:checked')||[])].map(input=>input.value).sort(),situations:[...practiceQueue]});
@@ -1257,19 +1259,70 @@ function computeRosterPlayerId(teamObj, playerObj){
     if(!target||!hasUnsavedPracticeEdits())return;
     const leavesForm=target.matches('#practiceCancelEdit,#practiceBuilderBack,#practiceNewAssignment,[data-practice-view],[data-training-section],[data-coach-tab],[data-training-action="new"]')||Boolean(target.closest('.app-navigation nav'))||target.matches('.navigation-brand');
     if(!leavesForm)return;
+    if(practiceSavePending){event.preventDefault();event.stopImmediatePropagation();return;}
     if(!allowDiscardPracticeEdits()){event.preventDefault();event.stopImmediatePropagation();return;}
     resetPracticeForm();
   },true);
   window.addEventListener('beforeunload',event=>{if(hasUnsavedPracticeEdits()){event.preventDefault();event.returnValue='';}});
+  let practiceBuilderStep=1;
+  function showPracticeBuilderStep(step,focus=false){
+    if(focus&&Number(step)>1&&!practiceTitle.value.trim()){
+      showPracticeBuilderStep(1);
+      updatePracticeReadiness(true);
+      document.getElementById('practiceNameError').hidden=false;
+      practiceTitle.focus();
+      return;
+    }
+    practiceBuilderStep=Math.max(1,Math.min(3,Number(step)));
+    practiceAssignmentForm.querySelectorAll('[data-practice-panel]').forEach(panel=>panel.classList.toggle('hidden',Number(panel.dataset.practicePanel)!==practiceBuilderStep));
+    practiceAssignmentForm.querySelectorAll('[data-practice-step]').forEach(button=>{
+      if(Number(button.dataset.practiceStep)===practiceBuilderStep)button.setAttribute('aria-current','step');else button.removeAttribute('aria-current');
+    });
+    const titles=['Details & players','Select situations','Review & assign'];
+    document.getElementById('practiceStepTitle').textContent=titles[practiceBuilderStep-1];
+    document.getElementById('practiceStepBack').classList.toggle('hidden',practiceBuilderStep===1);
+    const next=document.getElementById('practiceStepNext');next.classList.toggle('hidden',practiceBuilderStep===3);next.textContent=practiceBuilderStep===1?'Next: Situations':'Next: Review & assign';
+    practicePublish.classList.toggle('hidden',practiceBuilderStep!==3||Boolean(practiceEditingAssignment));
+    const players=[...practicePlayerChoices.querySelectorAll('input:checked')].map(input=>input.closest('label')?.textContent.trim()).filter(Boolean);
+    const review=document.getElementById('practiceReviewDetails');
+    review.replaceChildren();
+    [practiceTitle.value.trim()||'Practice name not set',players.length?`Players: ${players.join(', ')}`:'No players selected',practiceDueAt.value?`Due ${practiceDueAt.value}`:'No due date',practiceInstructions.value.trim()].filter(Boolean).forEach(text=>{const line=document.createElement('p');line.textContent=text;review.append(line);});
+    if(focus)document.getElementById('practiceStepTitle').focus();
+  }
+  practiceAssignmentForm?.addEventListener('click',event=>{
+    const step=event.target.closest('[data-practice-step]');
+    if(step)showPracticeBuilderStep(step.dataset.practiceStep,true);
+    if(event.target.closest('#practiceStepBack'))showPracticeBuilderStep(practiceBuilderStep-1,true);
+    if(event.target.closest('#practiceStepNext'))showPracticeBuilderStep(practiceBuilderStep+1,true);
+  });
+  function syncPracticeBuilderHeading(){
+    if(coachPracticeView?.classList.contains('hidden')) return;
+    const editing=trainingPracticePane==='editor';
+    const actions=document.getElementById('trainingPracticeHeadingActions');
+    const back=document.getElementById('practiceBuilderBack');
+    if(actions && back) actions.prepend(back);
+    if(back) back.classList.toggle('hidden',!editing);
+    document.getElementById('practiceNewAssignment')?.classList.toggle('hidden',editing);
+    document.getElementById('practiceCoachRefresh')?.classList.toggle('hidden',editing);
+    const heading=document.getElementById('practiceWorkspaceTitle');
+    const subtitle=document.getElementById('practiceWorkspaceSubtitle');
+    if(heading) heading.textContent=editing?(practiceEditingAssignment?'Edit practice':'New practice'):'Practices';
+    if(subtitle) subtitle.textContent=editing?'Choose players, add situations, and set the practice order.':'Assign focused work and track each player’s progress.';
+  }
   function showPracticePane(pane='list'){
+    const enteringEditor=pane==='editor'&&trainingPracticePane!=='editor';
     trainingPracticePane = pane;
+    if(enteringEditor)showPracticeBuilderStep(1);
+    syncPracticeBuilderHeading();
     practiceAssignmentForm?.classList.toggle('hidden', pane !== 'editor');
     document.querySelector('#coachPracticeView .practice-manage-list')?.classList.toggle('hidden', pane !== 'list');
     document.getElementById('practiceProgressDetail')?.classList.toggle('hidden', pane !== 'progress');
   }
   function updatePracticeSelection(){
+    cancelPracticeQueueDrag();
     const count = practicePlayerChoices?.querySelectorAll('input:checked').length || 0;
-    document.getElementById('practicePlayerCount').textContent = `${count} players selected`;
+    const rosterSize=practicePlayerChoices?.querySelectorAll('input[type=checkbox]').length||0;
+    document.getElementById('practicePlayerCount').textContent = `${count} of ${rosterSize} players selected`;
     const checked = [...practiceSituationChoices.querySelectorAll('input:checked')].map(input=>input.value);
     practiceQueue = practiceQueue.filter(key=>checked.includes(key));
     checked.forEach(key=>{if(!practiceQueue.includes(key)) practiceQueue.push(key);});
@@ -1277,9 +1330,35 @@ function computeRosterPlayerId(teamObj, playerObj){
     const locked = practiceEditingAssignment?.status === 'active';
     document.getElementById('practiceSelectedQueue').innerHTML = practiceQueue.map((key,index)=>{
       const situation = trainingCatalog.find(item=>item.key === key) || SITUATIONS.find(item=>item.key === key);
-      return `<li><span>${escapeHtml(situation ? practiceSituationLabel(situation) : key)}</span>${locked ? '' : `<button type="button" class="btn btn-ghost" data-queue-move="${index}" data-direction="-1" aria-label="Move ${escapeHtml(key)} up" ${index===0?'disabled':''}>↑</button><button type="button" class="btn btn-ghost" data-queue-move="${index}" data-direction="1" aria-label="Move ${escapeHtml(key)} down" ${index===practiceQueue.length-1?'disabled':''}>↓</button>`}</li>`;
+      return `<li data-queue-key="${escapeHtml(key)}">${locked?'':`<button type="button" class="btn btn-ghost practice-drag-handle" data-queue-drag="${escapeHtml(key)}" aria-label="Reorder ${escapeHtml(key)}" aria-describedby="practiceKeyboardHelp" aria-pressed="${practiceQueueKeyboard?.key===key}" title="Drag to reorder, or press Space for keyboard controls"><svg class="lucide lucide-move-vertical" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8 4-4 4 4M12 4v16m-4-4 4 4 4-4"/></svg></button>`}<span class="practice-queue-position" aria-hidden="true">${index+1}</span><span class="practice-queue-name">${escapeHtml(situation ? practiceSituationLabel(situation) : key)}<small class="practice-filtered-badge" hidden>Outside current filter · Included</small></span>${locked ? '' : `<div class="practice-queue-actions">${[-1,1].map(direction=>`<button type="button" class="btn btn-ghost" data-queue-shift="${escapeHtml(key)}" data-direction="${direction}" aria-label="Move ${escapeHtml(key)} ${direction<0?'up':'down'}" ${index+direction<0||index+direction>=practiceQueue.length?'disabled':''}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${direction<0?'m6 15 6-6 6 6':'m6 9 6 6 6-6'}"/></svg></button>`).join('')}<button type="button" class="btn btn-ghost" data-queue-remove="${escapeHtml(key)}" aria-label="Remove ${escapeHtml(key)} from practice" title="Remove from practice"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>`}</li>`;
     }).join('');
+    document.getElementById('practiceQueueEmpty').hidden=practiceQueue.length>0;
+    updatePracticeFilteredSelections();
+    updatePracticeReadiness();
   }
+  function updatePracticeReadiness(showErrors=false){
+    if(showErrors)practiceAssignmentForm.dataset.validationShown='true';
+    const players=practicePlayerChoices?.querySelectorAll('input:checked').length||0;
+    const named=Boolean(practiceTitle?.value.trim());
+    const nameError=document.getElementById('practiceNameError');
+    if(nameError)nameError.hidden=named||practiceAssignmentForm.dataset.validationShown!=='true';
+    if(!practiceSavePending){practiceSaveDraft.disabled=!named;practicePublish.disabled=!named;}
+    const dated=practiceDueAt?.value;
+    const validDate=!practiceDueAt||practiceDueAt.validity.valid;
+    const missing=[!named?'Add a practice name':'',!players?'Select at least one player':'',!practiceQueue.length?'Add at least one situation':'',!validDate?'Choose a valid due date':''].filter(Boolean);
+    const summary=document.getElementById('practiceReadinessSummary');
+    if(summary)summary.textContent=`${players} ${players===1?'player':'players'} · ${practiceQueue.length} ${practiceQueue.length===1?'situation':'situations'}${hiddenPracticeSelections().length?` (${hiddenPracticeSelections().length} hidden by filters)`:''} · ${dated&&validDate?'Due '+new Date(dated+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'}):'No due date'}`;
+    const help=document.getElementById('practiceReadinessHelp');
+    if(help)help.textContent=missing.length?missing.join(' · '):practiceEditingAssignment?'Ready to save changes':'Ready to save a draft or assign to players';
+    const highlight=practiceAssignmentForm?.dataset.validationShown==='true';
+    practiceTitle?.setAttribute('aria-invalid',String(highlight&&!named));
+    practiceDueAt?.setAttribute('aria-invalid',String(highlight&&!validDate));
+    practicePlayerChoices?.closest('fieldset')?.classList.toggle('practice-needs-attention',highlight&&!players);
+    document.querySelector('.practice-builder-situations')?.classList.toggle('practice-needs-attention',highlight&&!practiceQueue.length);
+    return missing;
+  }
+  practiceAssignmentForm?.addEventListener('input',()=>{updatePracticeReadiness();const feedback=document.getElementById('practiceFormFeedback');if(feedback)feedback.hidden=true;});
+  practiceAssignmentForm?.addEventListener('invalid',()=>updatePracticeReadiness(true),true);
   function showPracticeProgress(assignment){
     if(!assignment) return;
     const detail = document.getElementById('practiceProgressDetail');
@@ -1321,8 +1400,52 @@ function computeRosterPlayerId(teamObj, playerObj){
   function practiceActionHelp(label, attributes, explanation, danger=false){
     return `<div class="practice-action-option"><button class="btn ${danger ? 'btn-danger' : 'btn-ghost'}" type="button" ${attributes}>${escapeHtml(label)}</button><details class="practice-action-help"><summary aria-label="About ${escapeHtml(label)}">ⓘ</summary><p>${escapeHtml(explanation)}</p></details></div>`;
   }
+  function openPracticeDeletion(ids,trigger){
+    if(document.getElementById('practiceDeletionDialog'))return;
+    closePracticeActionMenus();
+    const dialog=document.createElement('dialog');dialog.id='practiceDeletionDialog';dialog.className='practice-deletion-dialog';
+    dialog.setAttribute('aria-labelledby','practiceDeletionTitle');
+    dialog.innerHTML=`<form><h2 id="practiceDeletionTitle">Delete ${ids.length===1?'practice':'practices'}?</h2><p class="practice-deletion-names"></p><p>Recipients, situation references, and assignment progress will be permanently removed. This cannot be undone.</p><fieldset><legend>What should happen to player results?</legend><label><input type="radio" name="results" value="keep" checked> <span><strong>Delete practice, keep results</strong><small>Keep saved player attempts without an assignment link.</small></span></label><label><input type="radio" name="results" value="delete"> <span><strong>Delete practice and its results</strong><small>Permanently delete only attempts linked to the selected practices. Other practices and free-practice results remain.</small></span></label></fieldset><p class="practice-deletion-error" role="alert" hidden></p><div class="practice-deletion-actions"><button class="dd-button" type="button" data-cancel autofocus>Cancel</button><button class="dd-button" data-variant="danger" type="submit">Delete practice${ids.length===1?'':'s'}, keep results</button></div></form>`;
+    dialog.querySelector('.practice-deletion-names').textContent=coachPracticeAssignments.filter(item=>ids.includes(item.id)).map(item=>item.title).join(' · ');
+    const form=dialog.querySelector('form'),submit=form.querySelector('[type=submit]'),cancel=form.querySelector('[data-cancel]');
+    let deleting=false;
+    form.addEventListener('change',()=>{submit.textContent=form.querySelector('[name=results]:checked').value==='delete'?'Delete practice and its results':`Delete practice${ids.length===1?'':'s'}, keep results`;});
+    cancel.addEventListener('click',()=>dialog.close());
+    dialog.addEventListener('cancel',event=>{if(deleting)event.preventDefault();});
+    dialog.addEventListener('close',()=>{dialog.remove();if(trigger.isConnected)(trigger.closest('details')?.querySelector('summary')||trigger).focus();else document.getElementById('practiceNewAssignment')?.focus();});
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(deleting)return;
+      deleting=true;form.inert=true;form.setAttribute('aria-busy','true');
+      const results=form.querySelector('[name=results]:checked').value;
+      const error=form.querySelector('.practice-deletion-error');error.hidden=true;
+      try{
+        await diqApiRequest('admin/assignments/delete',{method:'POST',body:JSON.stringify({ids,confirmation:'DELETE',results})});
+        dialog.close();
+        await loadPracticeAssignments('coach');
+        setPracticeStatus(coachPracticeStatus,results==='delete'?'Practices and their associated results deleted.':'Practices deleted. Player results retained.','success');
+      }catch(failure){
+        if(dialog.isConnected){error.textContent=failure.message;error.hidden=false;}
+        else setPracticeStatus(coachPracticeStatus,failure.message,'error');
+      }finally{deleting=false;form.inert=false;form.removeAttribute('aria-busy');}
+    });
+    document.body.append(dialog);dialog.showModal();
+  }
+  function updatePracticeBulkSelection(){
+    const boxes=[...coachPracticeList.querySelectorAll('[data-practice-bulk-id]')];
+    const selected=boxes.filter(input=>input.checked).length;
+    for(const input of boxes)input.closest('tr')?.classList.toggle('practice-row-selected',input.checked);
+    const all=coachPracticeList.querySelector('[data-practice-select-all]');
+    if(all){all.checked=boxes.length>0&&selected===boxes.length;all.indeterminate=selected>0&&selected<boxes.length;}
+    const count=coachPracticeList.querySelector('[data-practice-selection-count]');if(count)count.textContent=`${selected} selected`;
+    coachPracticeList.querySelectorAll('[data-practice-delete-selected],[data-practice-clear-selection]').forEach(button=>button.disabled=!selected);
+  }
+  practiceWorkspace?.addEventListener('change',event=>{
+    if(event.target.matches('[data-practice-select-all]'))coachPracticeList.querySelectorAll('[data-practice-bulk-id]').forEach(input=>input.checked=event.target.checked);
+    if(event.target.matches('[data-practice-select-all],[data-practice-bulk-id]'))updatePracticeBulkSelection();
+  });
   function renderTrainingPractices(assignments,canDelete){
     if(!assignments.length){coachPracticeList.innerHTML='<div class="dd-task-card"><strong>No practices in this view</strong><p>Create a practice or change the filters.</p></div>';return;}
+    const selectable=canDelete&&assignments.some(item=>item.status==='archived'||item.cancelledAt);
     const action=(label,attributes,danger=false)=>`<button class="dd-button" data-variant="${danger?'danger':'ghost'}" type="button" ${attributes}>${label}</button>`;
     const rows=assignments.map(assignment=>{
       const recipients=(assignment.recipients||[]).filter(item=>!item.withdrawnAt);
@@ -1330,21 +1453,31 @@ function computeRosterPlayerId(teamObj, playerObj){
       const inProgress=recipients.filter(item=>item.status==='in_progress').length;
       const draft=assignment.status==='draft';
       const editable=assignment.status==='active'&&!assignment.closedAt&&!assignment.cancelledAt;
+      const group=(name,items)=>items.filter(Boolean).length?`<div class="practice-menu-group" role="group" aria-label="${name}"><span class="practice-menu-label">${name}</span>${items.filter(Boolean).join('')}</div>`:'';
+      const described=(label,attributes,help,danger=false)=>`<button class="dd-button" data-variant="${danger?'danger':'ghost'}" type="button" ${attributes}><span>${label}</span><small>${help}</small></button>`;
       const details=[
-        draft||editable?action('Edit',`data-practice-edit="${escapeHtml(assignment.id)}"`):'',
-        draft?action('Publish',`data-practice-action="publish" data-assignment-id="${escapeHtml(assignment.id)}"`):'',
-        editable?action('Close assignment',`data-practice-action="close" data-assignment-id="${escapeHtml(assignment.id)}"`):'',
-        editable?action('Cancel assignment',`data-practice-action="cancel" data-assignment-id="${escapeHtml(assignment.id)}"`,true):'',
-        action('Duplicate',`data-practice-action="duplicate" data-assignment-id="${escapeHtml(assignment.id)}"`),
-        !draft?action('Retake',`data-practice-action="retake" data-assignment-id="${escapeHtml(assignment.id)}"`):'',
-        action(assignment.status==='archived'?'Restore':'Archive',`data-practice-action="${assignment.status==='archived'?'restore':'archive'}" data-assignment-id="${escapeHtml(assignment.id)}"`),
-        draft?action('Delete draft',`data-practice-delete="${escapeHtml(assignment.id)}"`,true):'',
+        group('Review and edit',[
+          !draft?action('Review practice',`data-practice-progress="${escapeHtml(assignment.id)}"`):'',
+          draft||editable?action('Edit',`data-practice-edit="${escapeHtml(assignment.id)}"`):'',
+          draft?action('Assign to players',`data-practice-action="publish" data-assignment-id="${escapeHtml(assignment.id)}"`):''
+        ]),
+        group('Reuse',[
+          described('Duplicate',`data-practice-action="duplicate" data-assignment-id="${escapeHtml(assignment.id)}"`,'Create an independent draft copy'),
+          !draft?described('Retake',`data-practice-action="retake" data-assignment-id="${escapeHtml(assignment.id)}"`,'Create a new round linked to this practice'):''
+        ]),
+        group('Availability and cleanup',[
+          editable?described('Close practice',`data-practice-action="close" data-assignment-id="${escapeHtml(assignment.id)}"`,'Stop new starts; keep recorded results'):'',
+          editable?described('Cancel practice',`data-practice-action="cancel" data-assignment-id="${escapeHtml(assignment.id)}"`,'Stop practice, including active attempts',true):'',
+          described(assignment.status==='archived'?'Restore':'Archive',`data-practice-action="${assignment.status==='archived'?'restore':'archive'}" data-assignment-id="${escapeHtml(assignment.id)}"`,assignment.status==='archived'?'Restore without automatically reassigning':'Move to Archived and stop assigned practice'),
+          canDelete&&(assignment.status==='archived'||assignment.cancelledAt)?action('Delete practice…',`data-practice-delete-one="${escapeHtml(assignment.id)}"`,true):'',
+          draft?action('Delete draft',`data-practice-delete="${escapeHtml(assignment.id)}"`,true):''
+        ])
       ].join('');
-      return `<tr class="practice-assignment-card training-clickable-row" data-practice-row><td><h3><button class="training-row-title" type="button" ${draft?`data-practice-edit="${escapeHtml(assignment.id)}"`:`data-practice-progress="${escapeHtml(assignment.id)}"`}>${escapeHtml(assignment.title)}</button></h3><small>${Number(assignment.situationCount||0)} ${Number(assignment.situationCount)===1?'situation':'situations'}${coachPracticeViewFilter==='active'||draft?'':` · ${escapeHtml(practiceAssignmentStatus(assignment).replaceAll('_',' '))}`}</small>${canDelete&&(assignment.status==='archived'||assignment.cancelledAt)?`<label><input type="checkbox" data-practice-bulk-id="${escapeHtml(assignment.id)}"> Select for deletion</label>`:''}</td><td>${practiceDeadlineBadge(assignment,assignment.status!=='active'||Boolean(assignment.closedAt||assignment.cancelledAt)||(Number(assignment.recipientCount)>0&&Number(assignment.completedRecipientCount)>=Number(assignment.recipientCount)))}</td><td><strong>${Number(assignment.completedRecipientCount||0)} of ${Number(assignment.recipientCount||0)} complete</strong>${inProgress?`<small>${inProgress} in progress</small>`:''}</td><td><details class="training-row-menu"><summary aria-label="Actions for ${escapeHtml(assignment.title)}">•••</summary><div>${details}</div></details><span class="training-row-chevron" aria-hidden="true">›</span></td></tr>`;
+      return `<tr class="practice-assignment-card${canDelete&&(assignment.status==='archived'||assignment.cancelledAt)?' training-clickable-row':''}" data-practice-row data-saved-practice="${assignment.id===practiceRecentlySavedId?escapeHtml(assignment.id):''}">${selectable?`<td class="practice-select-cell">${assignment.status==='archived'||assignment.cancelledAt?`<input type="checkbox" data-practice-bulk-id="${escapeHtml(assignment.id)}" aria-label="Select ${escapeHtml(assignment.title)}">`:''}</td>`:''}<td><h3><button class="training-row-title" type="button" ${draft?`data-practice-edit="${escapeHtml(assignment.id)}"`:`data-practice-progress="${escapeHtml(assignment.id)}"`}>${escapeHtml(assignment.title)}</button>${assignment.id===practiceRecentlySavedId?'<span class="practice-saved-badge">Just saved</span>':''}</h3><small>${Number(assignment.situationCount||0)} ${Number(assignment.situationCount)===1?'situation':'situations'}${coachPracticeViewFilter==='active'||draft?'':` · ${escapeHtml(practiceAssignmentStatus(assignment).replaceAll('_',' '))}`}</small></td><td>${practiceDeadlineBadge(assignment,assignment.status!=='active'||Boolean(assignment.closedAt||assignment.cancelledAt)||(Number(assignment.recipientCount)>0&&Number(assignment.completedRecipientCount)>=Number(assignment.recipientCount)))}</td><td><strong>${Number(assignment.completedRecipientCount||0)} of ${Number(assignment.recipientCount||0)} complete</strong>${inProgress?`<small>${inProgress} in progress</small>`:''}</td><td><details class="training-row-menu"><summary aria-label="Actions for ${escapeHtml(assignment.title)}">•••</summary><div>${details}</div></details></td></tr>`;
     }).join('');
-    coachPracticeList.innerHTML=`<div class="training-table-wrap"><table class="training-table training-practice-table"><thead><tr><th scope="col">Practice</th><th scope="col">Deadline</th><th scope="col">Player completion</th><th scope="col"><span class="training-sr-only">Practice actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    coachPracticeList.innerHTML=`<div class="training-table-wrap"><table class="training-table training-practice-table${selectable?' has-selection':''}"><thead><tr>${selectable?'<th scope="col" class="practice-select-cell"><input type="checkbox" data-practice-select-all aria-label="Select all eligible practices on this page"></th>':''}<th scope="col">Practice</th><th scope="col">Deadline</th><th scope="col">Player completion</th><th scope="col"><span class="training-sr-only">Practice actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
     if(canDelete && (coachPracticeViewFilter==='archived'||assignments.some(item=>item.cancelledAt))) {
-      coachPracticeList.insertAdjacentHTML('afterbegin','<div class="practice-card-actions"><button type="button" class="dd-button" data-practice-select-page>Select all on this page</button><button type="button" class="dd-button" data-practice-clear-selection>Clear selection</button><button type="button" class="dd-button" data-variant="danger" data-practice-delete-selected>Delete selected assignments</button></div>');
+      coachPracticeList.insertAdjacentHTML('afterbegin','<div class="practice-card-actions"><span data-practice-selection-count role="status">0 selected</span><button type="button" class="dd-button" data-practice-clear-selection disabled>Clear selection</button><button type="button" class="dd-button" data-variant="danger" data-practice-delete-selected disabled>Delete selected practices…</button></div>');
     }
   }
 
@@ -1354,7 +1487,7 @@ function computeRosterPlayerId(teamObj, playerObj){
     if(!coachPracticeList) return;
     const assignments = Array.isArray(report?.assignments) ? report.assignments : [];
     coachPracticeAssignments = assignments;
-    const canDeleteAssignments = (DIQ_AUTH_USER || window.__DIQ_AUTH_USER__)?.role === 'admin';
+    const canDeleteAssignments = canWriteTraining(DIQ_AUTH_USER || window.__DIQ_AUTH_USER__, trainingScopeTeams.find(team=>team.id===staffTeamId()) || {id:staffTeamId()});
     if(document.body.classList.contains('training-redesign-open')) {
       renderTrainingPractices(assignments,canDeleteAssignments);
       if(coachPracticePagination)coachPracticePagination.innerHTML = paginationHtml(report,'coach');
@@ -1384,11 +1517,12 @@ function computeRosterPlayerId(teamObj, playerObj){
             <button class="btn-green" type="button" ${assignment.status === 'draft' ? 'data-practice-edit' : 'data-practice-progress'}="${escapeHtml(assignment.id)}">${assignment.status === 'draft' ? 'Continue editing' : 'View progress'}</button>
             <details class="practice-more-actions"><summary>More actions</summary><div class="practice-action-options">
             ${assignment.status === 'draft' || (assignment.status === 'active' && !assignment.closedAt && !assignment.cancelledAt) ? practiceActionHelp('Edit', `data-practice-edit="${escapeHtml(assignment.id)}"`, assignment.status === 'draft' ? 'Change the details, players, and situations before assigning this practice.' : 'Change the details or add players. The assigned situations and existing players stay in place.') : ''}
-            ${assignment.status === 'draft' ? practiceActionHelp('Publish', `data-practice-action="publish" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Make this draft available to the selected players.') : ''}
+            ${assignment.status === 'draft' ? practiceActionHelp('Assign to players', `data-practice-action="publish" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Make this draft available to the selected players.') : ''}
             ${assignment.status === 'active' && !assignment.closedAt && !assignment.cancelledAt ? practiceActionHelp('Close assignment', `data-practice-action="close" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Remove this practice from player queues. Existing results are kept; unfinished attempts are not marked abandoned.') + practiceActionHelp('Cancel assignment', `data-practice-action="cancel" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Remove this practice from player queues and mark unfinished attempts as abandoned. Completed results are kept.', true) : ''}
             ${practiceActionHelp('Duplicate', `data-practice-action="duplicate" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Create a separate draft copy to edit and assign. The original practice and its results stay unchanged.')}
             ${assignment.status !== 'draft' ? practiceActionHelp('Retake', `data-practice-action="retake" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Create a new draft for another round of this practice, linked to the original. Previous results are kept.') : ''}
             ${assignment.status === 'archived' ? practiceActionHelp('Restore', `data-practice-action="restore" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Move this practice out of Archived. Restoring does not put it back in player queues.') : practiceActionHelp('Archive', `data-practice-action="archive" data-assignment-id="${escapeHtml(assignment.id)}"`, 'Move this practice to Archived and remove it from player queues. Its records are kept.', true)}
+            ${canDeleteAssignments&&(assignment.status==='archived'||assignment.cancelledAt)?practiceActionHelp('Delete practice…',`data-practice-delete-one="${escapeHtml(assignment.id)}"`,'Choose whether to keep or permanently delete associated player results.',true):''}
             ${assignment.status === 'draft' ? practiceActionHelp('Delete draft', `data-practice-delete="${escapeHtml(assignment.id)}"`, 'Permanently delete this unused draft. This cannot be undone.', true) : ''}
             </div></details>
           </div>
@@ -1396,7 +1530,7 @@ function computeRosterPlayerId(teamObj, playerObj){
       }).join('');
     }
     if(canDeleteAssignments && assignments.some(item => item.status === 'archived' || item.cancelledAt)) {
-      coachPracticeList.insertAdjacentHTML('afterbegin', '<div class="practice-card-actions"><button type="button" class="btn btn-ghost" data-practice-select-page>Select all on this page</button><button type="button" class="btn btn-ghost" data-practice-clear-selection>Clear selection</button><button type="button" class="btn btn-danger" data-practice-delete-selected>Delete selected assignments</button></div>');
+      coachPracticeList.insertAdjacentHTML('afterbegin', '<div class="practice-card-actions"><button type="button" class="btn btn-ghost" data-practice-select-page>Select all on this page</button><button type="button" class="btn btn-ghost" data-practice-clear-selection>Clear selection</button><button type="button" class="dd-button" data-variant="danger" data-practice-delete-selected>Delete selected practices…</button></div>');
     }
     if(coachPracticePagination) coachPracticePagination.innerHTML = paginationHtml(report, 'coach');
   }
@@ -1465,10 +1599,14 @@ function computeRosterPlayerId(teamObj, playerObj){
       if(practiceSituationCategory && practiceSituationCategory.options.length <= 1){
         window.DIQ_TEACHING_CATEGORIES.forEach(category=>practiceSituationCategory.appendChild(new Option(category.label, category.id)));
       }
-      practiceSituationChoices.innerHTML = (trainingCatalogTeam === staffTeamId() ? trainingCatalog : []).map(situation=>`
+      practiceSituationChoices.innerHTML = '<div class="practice-picker-columns" aria-hidden="true"><span></span><span>Situation</span><span>Batted-ball type</span><span>Runners</span><span>Outs</span><span>Difficulty</span></div>' + (trainingCatalogTeam === staffTeamId() ? trainingCatalog : []).map(situation=>`
         <label class="practice-situation-choice" data-search="${escapeHtml(`${practiceSituationLabel(situation)} ${situation.displayCode || ''} ${situation.desc || ''} ${window._diqAudienceLabel?.(situation)||''}`.toLowerCase())}" data-categories="${escapeHtml([situation.primaryCategory, ...(situation.relatedCategories || [])].join('|'))}" data-difficulty="${escapeHtml(situation.difficulty || 'intermediate')}">
           <input type="checkbox" value="${escapeHtml(situation.key)}" ${assignedSituations.has(situation.key) ? 'checked' : ''} ${activeEdit ? 'disabled' : ''}>
-          <span><strong>${escapeHtml(practiceSituationLabel(situation))}</strong><small>${escapeHtml(window._diqAudienceLabel?.(situation)||'')}</small><small>${escapeHtml(window._diqTeachingCategoryLabel?.(situation.primaryCategory) || 'Uncategorized')} · ${escapeHtml(window._diqDifficultyLabel?.(situation.difficulty) || situation.difficulty || 'Intermediate')} · ${escapeHtml(situation.category || 'General')}</small></span>
+          <span class="practice-picker-name"><strong>${escapeHtml(practiceSituationLabel(situation))}</strong><small>${escapeHtml(window._diqAudienceLabel?.(situation)||'')}</small><small>${escapeHtml([...new Set([situation.primaryCategory,...(situation.relatedCategories||[])].filter(Boolean))].map(category=>window._diqTeachingCategoryLabel?.(category)||category).join(', ') || 'Uncategorized')}</small></span>
+          <span class="practice-picker-ball">${escapeHtml(({ground_ball:'Ground ball',line_drive:'Line drive',fly_ball:'Fly ball',pop_fly:'Pop fly'})[situation.boardAnimation?.battedBall?.type] || ({grounder:'Ground ball',line:'Line drive',popup:'Fly ball'})[situation.hitType] || 'Not specified')}</span>
+          <span class="practice-picker-runners">${escapeHtml((()=>{const bases=['first','second','third'].filter(base=>situation.runnersOn?.[base]);return bases.length===3?'Bases loaded':bases.length?'On '+bases.join(' & '):'Bases empty';})())}</span>
+          <span class="practice-picker-outs">${Number.isInteger(situation.outs)?situation.outs:'—'}</span>
+          <span class="practice-picker-difficulty">${escapeHtml(window._diqDifficultyLabel?.(situation.difficulty) || situation.difficulty || 'Intermediate')}</span>
         </label>`).join('');
       filterPracticeSituationChoices();
       updatePracticeSelection();
@@ -1476,6 +1614,118 @@ function computeRosterPlayerId(teamObj, playerObj){
     practiceFormBaseline=practiceFormSnapshot();
   }
 
+  function cancelPracticeQueueDrag(){
+    const drag=practiceQueueDrag;practiceQueueDrag=null;
+    cancelAnimationFrame(practiceQueueDragFrame);practiceQueueDragFrame=0;
+    document.querySelectorAll('#practiceSelectedQueue .practice-dragging,#practiceSelectedQueue .practice-drop-before,#practiceSelectedQueue .practice-drop-after').forEach(row=>row.classList.remove('practice-dragging','practice-drop-before','practice-drop-after'));
+    if(drag?.handle.hasPointerCapture(drag.pointerId))drag.handle.releasePointerCapture(drag.pointerId);
+  }
+  function practiceQueueDropPosition(){
+    const queue=document.getElementById('practiceSelectedQueue'),drag=practiceQueueDrag;
+    if(!queue||!drag)return 0;
+    const rows=[...queue.children].filter(row=>row.dataset.queueKey!==drag.key);
+    queue.querySelectorAll('.practice-drop-before,.practice-drop-after').forEach(row=>row.classList.remove('practice-drop-before','practice-drop-after'));
+    const rect=queue.getBoundingClientRect();
+    if(drag.x<rect.left-20||drag.x>rect.right+20||drag.y<rect.top-50||drag.y>rect.bottom+50)return null;
+    const slot=rows.findIndex(row=>{const box=row.getBoundingClientRect();return drag.y<box.top+box.height/2;});
+    const index=slot<0?rows.length:slot;
+    if(rows[index])rows[index].classList.add('practice-drop-before');else rows.at(-1)?.classList.add('practice-drop-after');
+    return index;
+  }
+  function scrollPracticeQueueDrag(){
+    const drag=practiceQueueDrag,queue=document.getElementById('practiceSelectedQueue');
+    if(!drag?.active||!queue)return;
+    const rect=queue.getBoundingClientRect();
+    if(drag.x>=rect.left-20&&drag.x<=rect.right+20){
+      const delta=drag.y<rect.top+44?-12:drag.y>rect.bottom-44?12:0;
+      if(delta)queue.scrollTop+=delta;
+    }
+    drag.slot=practiceQueueDropPosition();
+    practiceQueueDragFrame=requestAnimationFrame(scrollPracticeQueueDrag);
+  }
+  const practiceQueueElement=document.getElementById('practiceSelectedQueue');
+  function focusPracticeQueueHandle(key){
+    [...practiceQueueElement.querySelectorAll('[data-queue-drag]')].find(handle=>handle.dataset.queueDrag===key)?.focus({preventScroll:true});
+  }
+  function finishPracticeKeyboardReorder(cancel=false,restoreFocus=true){
+    const operation=practiceQueueKeyboard;if(!operation)return;
+    practiceQueueKeyboard=null;
+    if(cancel)practiceQueue=operation.original;
+    updatePracticeSelection();
+    if(restoreFocus)focusPracticeQueueHandle(operation.key);
+    document.getElementById('practiceReorderStatus').textContent=cancel?'Reordering canceled. Original order restored.':`Dropped at position ${practiceQueue.indexOf(operation.key)+1} of ${practiceQueue.length}.`;
+  }
+  practiceQueueElement?.addEventListener('keydown',event=>{
+    const handle=event.target.closest('[data-queue-drag]');
+    if(!handle||practiceEditingAssignment?.status==='active'||practiceSavePending)return;
+    const toggle=event.key===' '||event.key==='Enter';
+    if(!toggle&&!practiceQueueKeyboard)return;
+    if(!toggle&&!['ArrowUp','ArrowDown','Escape'].includes(event.key))return;
+    event.preventDefault();event.stopPropagation();
+    if(toggle){
+      if(event.repeat)return;
+      if(practiceQueueKeyboard)finishPracticeKeyboardReorder();
+      else{cancelPracticeQueueDrag();practiceQueueKeyboard={key:handle.dataset.queueDrag,original:[...practiceQueue]};handle.setAttribute('aria-pressed','true');handle.closest('li').classList.add('practice-keyboard-picked');document.getElementById('practiceReorderStatus').textContent='Picked up. Use Up and Down arrows to move. Space drops; Escape cancels.';}
+      return;
+    }
+    if(event.key==='Escape'){finishPracticeKeyboardReorder(true);return;}
+    const key=practiceQueueKeyboard.key,index=practiceQueue.indexOf(key),next=index+(event.key==='ArrowUp'?-1:1);
+    if(next<0||next>=practiceQueue.length)return;
+    [practiceQueue[index],practiceQueue[next]]=[practiceQueue[next],practiceQueue[index]];
+    updatePracticeSelection();focusPracticeQueueHandle(key);
+    [...practiceQueueElement.children].find(row=>row.dataset.queueKey===key)?.classList.add('practice-keyboard-picked');
+    document.getElementById('practiceReorderStatus').textContent=`Position ${next+1} of ${practiceQueue.length}. Space drops; Escape cancels.`;
+  });
+  practiceQueueElement?.addEventListener('focusout',()=>queueMicrotask(()=>{
+    if(practiceQueueKeyboard&&document.activeElement?.dataset?.queueDrag!==practiceQueueKeyboard.key)finishPracticeKeyboardReorder(false,false);
+  }));
+  practiceQueueElement?.addEventListener('pointerdown',event=>{
+    const handle=event.target.closest('[data-queue-drag]');
+    if(!handle||event.button!==0||event.isPrimary===false||practiceEditingAssignment?.status==='active'||practiceSavePending)return;
+    practiceQueueKeyboard=null;
+    practiceQueueElement.querySelectorAll('[data-queue-drag]').forEach(button=>button.setAttribute('aria-pressed','false'));
+    practiceQueueElement.querySelectorAll('.practice-keyboard-picked').forEach(row=>row.classList.remove('practice-keyboard-picked'));
+    cancelPracticeQueueDrag();
+    practiceQueueDrag={key:handle.dataset.queueDrag,handle,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,active:false,slot:null};
+    handle.setPointerCapture(event.pointerId);event.preventDefault();
+  });
+  practiceQueueElement?.addEventListener('pointermove',event=>{
+    const drag=practiceQueueDrag;if(!drag||drag.pointerId!==event.pointerId)return;
+    drag.x=event.clientX;drag.y=event.clientY;
+    if(!drag.active&&Math.hypot(drag.x-drag.startX,drag.y-drag.startY)>5){
+      drag.active=true;drag.handle.closest('li').classList.add('practice-dragging');
+      document.getElementById('practiceReorderStatus').textContent='Dragging situation. Drop at the highlighted line to reorder.';
+      scrollPracticeQueueDrag();
+    }
+    if(drag.active){event.preventDefault();drag.slot=practiceQueueDropPosition();}
+  });
+  practiceQueueElement?.addEventListener('pointerup',event=>{
+    const drag=practiceQueueDrag;if(!drag||drag.pointerId!==event.pointerId)return;
+    drag.x=event.clientX;drag.y=event.clientY;
+    const slot=drag.active?practiceQueueDropPosition():null;
+    cancelPracticeQueueDrag();
+    if(slot===null)return;
+    const ordered=practiceQueue.filter(key=>key!==drag.key);ordered.splice(slot,0,drag.key);practiceQueue=ordered;
+    updatePracticeSelection();
+    [...practiceQueueElement.querySelectorAll('[data-queue-drag]')].find(handle=>handle.dataset.queueDrag===drag.key)?.focus({preventScroll:true});
+    document.getElementById('practiceReorderStatus').textContent=`Moved to position ${slot+1} of ${practiceQueue.length}.`;
+  });
+  practiceQueueElement?.addEventListener('pointercancel',()=>{cancelPracticeQueueDrag();document.getElementById('practiceReorderStatus').textContent='Reordering canceled. Order unchanged.';});
+  practiceQueueElement?.addEventListener('lostpointercapture',()=>cancelPracticeQueueDrag());
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&practiceQueueDrag){event.preventDefault();cancelPracticeQueueDrag();document.getElementById('practiceReorderStatus').textContent='Reordering canceled. Order unchanged.';}});
+  function hiddenPracticeSelections(){
+    return [...(practiceSituationChoices?.querySelectorAll('.practice-situation-choice.hidden input:checked')||[])].map(input=>input.value);
+  }
+  function updatePracticeFilteredSelections(){
+    const hidden=hiddenPracticeSelections();
+    const count=document.getElementById('practiceQueueCount');
+    if(count)count.textContent=`All ${practiceQueue.length} selected ${practiceQueue.length===1?'situation below will':'situations below will'} be included, in this order.${hidden.length?` ${hidden.length} outside the current available-list filters.`:''}`;
+    const notice=document.getElementById('practiceHiddenSelection');
+    if(notice)notice.hidden=!hidden.length;
+    const text=document.getElementById('practiceHiddenSelectionText');
+    if(text)text.textContent=`${hidden.length} selected ${hidden.length===1?'situation is':'situations are'} hidden by the available-list filters and WILL be included in this practice. All ${practiceQueue.length} selections are listed in Practice order.`;
+    document.querySelectorAll('#practiceSelectedQueue [data-queue-key]').forEach(row=>{const filtered=hidden.includes(row.dataset.queueKey);row.classList.toggle('practice-queue-filtered',filtered);const badge=row.querySelector('.practice-filtered-badge');if(badge)badge.hidden=!filtered;});
+  }
   function filterPracticeSituationChoices(){
     const query = String(practiceSituationSearch?.value || '').trim().toLowerCase();
     const category = String(practiceSituationCategory?.value || '');
@@ -1492,16 +1742,19 @@ function computeRosterPlayerId(teamObj, playerObj){
     if(practiceSituationFilterSummary){
       practiceSituationFilterSummary.textContent = `${visible} ${visible === 1 ? 'situation' : 'situations'} shown`;
     }
+    updatePracticeFilteredSelections();
+    updatePracticeReadiness();
   }
 
   function updatePracticeDueDate(){
     const value = practiceDueAt?.value || '';
     const status = document.getElementById('practiceDueStatus');
     if(status) status.textContent = value
-      ? `Due ${new Date(`${value}T12:00:00`).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'})}`
-      : 'No due date';
+      ? `Due ${value.slice(5,7)}/${value.slice(8,10)}/${value.slice(0,4)}`
+      : 'Due date (optional)';
     practiceDueAt?.closest('.practice-due-field')?.classList.toggle('has-due-date', Boolean(value));
     document.getElementById('practiceRemoveDueDate')?.classList.toggle('hidden', !value);
+    updatePracticeReadiness();
   }
   practiceDueAt?.addEventListener('input', updatePracticeDueDate);
   practiceDueAt?.addEventListener('change', updatePracticeDueDate);
@@ -1516,7 +1769,9 @@ function computeRosterPlayerId(teamObj, playerObj){
     showPracticePane();
     practiceAssignmentForm?.reset();
     updatePracticeDueDate();
-    if(practiceFormEyebrow) practiceFormEyebrow.textContent = 'New assignment';
+    if(practiceFormEyebrow) practiceFormEyebrow.textContent = 'New practice';
+    delete practiceAssignmentForm.dataset.validationShown;
+    const feedback=document.getElementById('practiceFormFeedback');if(feedback)feedback.hidden=true;
     if(practiceFormTitle) practiceFormTitle.textContent = 'Build a practice';
     if(practiceSaveDraft) practiceSaveDraft.textContent = 'Save draft';
     practicePublish?.classList.remove('hidden');
@@ -1539,10 +1794,12 @@ function computeRosterPlayerId(teamObj, playerObj){
       ? 'Update the complete practice queue'
       : 'Update details or add new players';
     if(practiceSaveDraft) practiceSaveDraft.textContent = 'Save changes';
+    showPracticeBuilderStep(1);
     practicePublish?.classList.add('hidden');
     practiceCancelEdit?.classList.remove('hidden');
     const selectTeam = document.getElementById('practiceSelectTeam');
     if(selectTeam) selectTeam.textContent = assignment.status === 'active' ? 'Select new players' : 'Select all players';
+    delete practiceAssignmentForm.dataset.validationShown;
     renderPracticeFormChoices(assignment);
     practiceAssignmentForm?.scrollIntoView({ behavior:'smooth', block:'start' });
   }
@@ -1569,16 +1826,24 @@ function computeRosterPlayerId(teamObj, playerObj){
   let practiceSavePending=false;
   async function createPracticeAssignment(publish){
     if(practiceSavePending)return;
+    const missing=updatePracticeReadiness(true);
+    if(missing.length){showPracticeBuilderStep(!practiceTitle.value.trim()||!practicePlayerChoices.querySelector('input:checked')||!practiceDueAt.validity.valid?1:2,true);setPracticeStatus(coachPracticeStatus,missing.join('. '),'error');const target=!practiceTitle.value.trim()?practiceTitle:!practicePlayerChoices.querySelector('input:checked')?practicePlayerChoices.querySelector('input:not(:disabled)'):!practiceQueue.length?practiceSituationSearch:practiceDueAt;target?.focus();return;}
+    const hiddenSelections=hiddenPracticeSelections();
+    if(publish&&hiddenSelections.length&&!window.confirm(`This practice includes ${hiddenSelections.length} selected ${hiddenSelections.length===1?'situation':'situations'} hidden by the available-list filters. They remain listed in Practice order. Assign all ${practiceQueue.length} selected situations to players?`))return;
     practiceSavePending=true;
     const unlock=lockPracticeButtons([practiceSaveDraft,practicePublish]);
     practiceAssignmentForm?.setAttribute('aria-busy','true');
+    practiceAssignmentForm.inert=true;
     const editing = practiceEditingAssignment;
     setPracticeStatus(coachPracticeStatus, editing ? 'Saving changes…' : publish ? 'Publishing assignment…' : 'Saving draft…');
     try{
-      await diqApiRequest(editing ? `practice/assignments/${encodeURIComponent(editing.id)}` : 'practice/assignments', {
+      const saved=await diqApiRequest(editing ? `practice/assignments/${encodeURIComponent(editing.id)}` : 'practice/assignments', {
         method:editing ? 'PUT' : 'POST',
         body:JSON.stringify(selectedPracticeInput(publish)),
       });
+      practiceRecentlySavedId=saved.assignment?.id||editing?.id||'';
+      if(practiceSearch)practiceSearch.value='';
+      if(practiceSort)practiceSort.value='newest';
       resetPracticeForm();
       if(!editing){
         coachPracticeViewFilter = publish ? 'active' : 'draft';
@@ -1588,11 +1853,13 @@ function computeRosterPlayerId(teamObj, playerObj){
         });
       }
       coachPracticePage = 1;
-      setPracticeStatus(coachPracticeStatus, editing ? 'Assignment updated.' : publish ? 'Assignment published.' : 'Draft saved.', 'success');
       await loadPracticeAssignments('coach');
+      setPracticeStatus(coachPracticeStatus, editing ? 'Practice changes saved.' : publish ? 'Practice assigned to players.' : 'Practice draft saved.', 'success');
+      const savedRow=[...coachPracticeList.querySelectorAll('[data-saved-practice]')].find(row=>row.dataset.savedPractice===practiceRecentlySavedId);savedRow?.querySelector('h3 button')?.focus({preventScroll:true});savedRow?.scrollIntoView({block:'nearest',behavior:'smooth'});
     }catch(error){
-      setPracticeStatus(coachPracticeStatus, error?.message || 'Assignment could not be saved.', 'error');
-    }finally{practiceSavePending=false;unlock();practiceAssignmentForm?.removeAttribute('aria-busy');}
+      setPracticeStatus(coachPracticeStatus, error?.message || 'Practice could not be saved.', 'error');
+      const feedback=document.getElementById('practiceFormFeedback');if(feedback){feedback.textContent=error?.message||'Practice could not be saved.';feedback.hidden=false;}
+    }finally{practiceSavePending=false;unlock();practiceAssignmentForm?.removeAttribute('aria-busy');practiceAssignmentForm.inert=false;updatePracticeReadiness();}
   }
 
   function showFieldWorkspace(){
@@ -1732,6 +1999,8 @@ function computeRosterPlayerId(teamObj, playerObj){
   practiceSituationDifficulty?.addEventListener('change', filterPracticeSituationChoices);
   practiceAssignmentForm?.addEventListener('submit', event=>{
     event.preventDefault();
+    if(practiceBuilderStep<3){showPracticeBuilderStep(practiceBuilderStep+1,true);return;}
+    if(practiceEditingAssignment)return;
     void createPracticeAssignment(true);
   });
   function closePracticeActionMenus(except=null){
@@ -1769,7 +2038,7 @@ function computeRosterPlayerId(teamObj, playerObj){
   practiceWorkspace?.addEventListener('click', event=>{
     if(event.target.closest('.training-row-menu button'))closePracticeActionMenus();
     const row=event.target.closest('[data-practice-row]');
-    if(row&&!event.target.closest('button,details,input,label,a')){row.querySelector('h3 button')?.click();return;}
+    if(row&&!event.target.closest('button,details,input,label,a')){const checkbox=row.querySelector('[data-practice-bulk-id]');if(checkbox){checkbox.checked=!checkbox.checked;updatePracticeBulkSelection();}return;}
 
     const sectionToggle = event.target.closest('.dd-section-toggle');
     if (sectionToggle) {
@@ -1804,8 +2073,16 @@ function computeRosterPlayerId(teamObj, playerObj){
     if(event.target.closest('[data-practice-back]')){showPracticePane();requestAnimationFrame(()=>{updatePracticeTabIndicator();window.scrollTo({top:trainingPracticeListScroll,behavior:'instant'});const button=[...coachPracticeList.querySelectorAll('[data-practice-progress]')].find(item=>item.dataset.practiceProgress===trainingPracticeSelectedId);button?.focus({preventScroll:true});});return;}
     const progress = event.target.closest('[data-practice-progress]');
     if(progress){showPracticeProgress(coachPracticeAssignments.find(item=>item.id===progress.dataset.practiceProgress));return;}
-    const move = event.target.closest('[data-queue-move]');
-    if(move){const index=Number(move.dataset.queueMove), next=index+Number(move.dataset.direction);if(next>=0&&next<practiceQueue.length){[practiceQueue[index],practiceQueue[next]]=[practiceQueue[next],practiceQueue[index]];updatePracticeSelection();}return;}
+    if(event.target.closest('[data-practice-show-selected]')){practiceSituationSearch.value='';practiceSituationCategory.value='';practiceSituationDifficulty.value='';filterPracticeSituationChoices();practiceSituationSearch.focus();return;}
+    const shift=event.target.closest('[data-queue-shift]');
+    if(shift){
+      if(shift.disabled||practiceEditingAssignment?.status==='active')return;
+      const index=practiceQueue.indexOf(shift.dataset.queueShift),target=index+Number(shift.dataset.direction);
+      if(index>=0&&target>=0&&target<practiceQueue.length){[practiceQueue[index],practiceQueue[target]]=[practiceQueue[target],practiceQueue[index]];updatePracticeSelection();[...document.querySelectorAll('[data-queue-drag]')].find(button=>button.dataset.queueDrag===shift.dataset.queueShift)?.focus({preventScroll:true});}
+      return;
+    }
+    const removeFromQueue=event.target.closest('[data-queue-remove]');
+    if(removeFromQueue){if(practiceEditingAssignment?.status==='active')return;const input=[...practiceSituationChoices.querySelectorAll('input[type=checkbox]')].find(input=>input.value===removeFromQueue.dataset.queueRemove);if(input)input.checked=false;updatePracticeSelection();document.getElementById('practiceOrderTitle')?.focus();return;}
     const pageButton = event.target.closest('[data-practice-page]');
     if(pageButton && !pageButton.disabled){
       const page = Number(pageButton.dataset.practicePage || 1);
@@ -1831,18 +2108,15 @@ function computeRosterPlayerId(teamObj, playerObj){
     if(event.target.closest('[data-practice-select-page],[data-practice-clear-selection]')) {
       const select = Boolean(event.target.closest('[data-practice-select-page]'));
       coachPracticeList.querySelectorAll('[data-practice-bulk-id]').forEach(input => input.checked = select);
+      updatePracticeBulkSelection();
       return;
     }
-    const bulkDelete = event.target.closest('[data-practice-delete-selected]');
-    if(bulkDelete) {
-      const ids = [...coachPracticeList.querySelectorAll('[data-practice-bulk-id]:checked')].map(input => input.dataset.practiceBulkId);
-      if(!ids.length) { setPracticeStatus(coachPracticeStatus, 'Select assignments to delete.', 'error'); return; }
-      const titles = coachPracticeAssignments.filter(item => ids.includes(item.id)).map(item => item.title).join('\n');
-      if(!window.confirm(`Permanently delete ${ids.length} assignments?\n${titles}\n\nTheir recipients, situation references, and assignment progress will be removed. Saved attempts remain as results without an assignment link. This cannot be undone.`)) return;
-      bulkDelete.disabled = true;
-      void diqApiRequest('admin/assignments/delete', {method:'POST',body:JSON.stringify({ids,confirmation:'DELETE'})})
-        .then(()=>loadPracticeAssignments('coach'))
-        .catch(error=>{bulkDelete.disabled=false;setPracticeStatus(coachPracticeStatus,error.message,'error');});
+    const deleteOne=event.target.closest('[data-practice-delete-one]');
+    const bulkDelete=event.target.closest('[data-practice-delete-selected]');
+    if(deleteOne||bulkDelete){
+      const ids=deleteOne?[deleteOne.dataset.practiceDeleteOne]:[...coachPracticeList.querySelectorAll('[data-practice-bulk-id]:checked')].map(input=>input.dataset.practiceBulkId);
+      if(!ids.length){setPracticeStatus(coachPracticeStatus,'Select practices to delete.','error');return;}
+      openPracticeDeletion(ids,deleteOne||bulkDelete);
       return;
     }
     const remove = event.target.closest('[data-practice-delete]');
@@ -2199,9 +2473,13 @@ function computeRosterPlayerId(teamObj, playerObj){
     return parts.length > 1 ? `${parts.slice(1).join(' · ')} · ${parts[0]}` : parts[0];
   }
 
+  let allSelectedAttemptIds=null,attemptSelectionScope='';
   function renderCoachResultsPage(report){
     if(!coachResultsList || !coachResultsPagination) return;
     const attempts = Array.isArray(report.attempts) ? report.attempts : [];
+    const canDelete=canWriteTraining(DIQ_AUTH_USER || window.__DIQ_AUTH_USER__,trainingScopeTeams.find(team=>team.id===staffTeamId())||{id:staffTeamId()});
+    const selectionScope=JSON.stringify([DIQ_AUTH_USER?.id,staffTeamId(),coachResultsAppliedFilters,report.mode]);
+    if(attemptSelectionScope!==selectionScope){attemptSelectionScope=selectionScope;allSelectedAttemptIds=null;}
     const selectedPlayer = (report.playerIds || [report.playerId].filter(Boolean)).join(',');
     const heading = document.getElementById('coachResultsTitle');
     const subtitle = document.getElementById('coachResultsSubtitle');
@@ -2226,24 +2504,62 @@ function computeRosterPlayerId(teamObj, playerObj){
           attempt.primaryCategory || '',
         ].filter(Boolean).join(' · ');
         return `<tr class="training-attempt-row" data-attempt-row="${attemptIndex}" data-attempt-id="${escapeHtml(attempt.id || '')}">
+          ${canDelete?`<td class="attempt-select-cell"><input type="checkbox" data-attempt-select="${escapeHtml(attempt.id||'')}" aria-label="Select attempt by ${escapeHtml(attempt.playerName||'player')} for ${escapeHtml(coachSituationName(attempt))}" ${attempt.lifecycleStatus==='incomplete'?'disabled title="An in-progress attempt cannot be deleted"':''}></td>`:''}
           <td><span class="coach-review-primary">#${escapeHtml(attempt.playerNumber || '—')} ${escapeHtml(attempt.playerName || '')}</span></td>
           <td><button type="button" class="training-history-title" data-attempt-index="${attemptIndex}">${escapeHtml(coachSituationName(attempt))}</button></td>
           <td><span class="training-result"><span aria-hidden="true" class="training-history-result-icon" data-result="${positionState}">${values.positionResult==='PASS'?'✓':values.positionResult==='FAIL'?'×':values.positionResult==='IN PROGRESS'?'◷':'○'}</span>${values.positionResult==='PASS'?'Passed':values.positionResult==='FAIL'?'Failed':values.positionResult==='IN PROGRESS'?'In progress':'Not finished'}</span></td>
           <td class="training-history-score">${escapeHtml(values.positionScore.replace('/', ' of '))}</td>
           <td>${escapeHtml(trainingDate(attempt.completedAt||attempt.startedAt||attempt.createdAt||attempt.ts))}</td>
-          <td><span class="training-row-chevron" aria-hidden="true">›</span></td>
+          ${canDelete?'':'<td><span class="training-row-chevron" aria-hidden="true">›</span></td>'}
         </tr>`;
       }).join('');
-      coachResultsList.innerHTML = `<div class="coach-review-table-wrap">
+      coachResultsList.innerHTML = `${canDelete?'<div class="attempt-bulk-actions"><span data-attempt-selection-count role="status">0 selected</span><button class="dd-button" type="button" data-attempt-select-matching>Select all matching attempts across all pages</button><button class="dd-button" type="button" data-attempt-clear>Clear selection</button><button class="dd-button" data-variant="danger" type="button" data-delete-attempts disabled>Delete selected attempts…</button></div>':''}<div class="coach-review-table-wrap">
         <table class="coach-review-table coach-results-table">
           <thead><tr>
-            <th>Player</th><th>Situation</th><th>Result</th><th class="training-history-score">Position score</th><th class="training-history-date">When</th><th><span class="training-sr-only">Open review</span></th>
+            ${canDelete?'<th class="attempt-select-cell"><input type="checkbox" data-attempt-select-all aria-label="Select all eligible attempts on this page"></th>':''}<th>Player</th><th>Situation</th><th>Result</th><th class="training-history-score">Position score</th><th class="training-history-date">When</th>${canDelete?'':'<th><span class="training-sr-only">Open review</span></th>'}
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>`;
     }
-    coachResultsList.querySelectorAll('[data-attempt-row]').forEach(row=>row.addEventListener('click',event=>{if(!event.target.closest('button,a,input'))row.querySelector('[data-attempt-index]')?.click();}));
+    const updateAttemptSelection=()=>{
+      const boxes=[...coachResultsList.querySelectorAll('[data-attempt-select]:not(:disabled)')];
+      if(allSelectedAttemptIds)for(const input of boxes)input.checked=allSelectedAttemptIds.includes(input.dataset.attemptSelect);
+      const selected=boxes.filter(input=>input.checked),totalSelected=allSelectedAttemptIds?allSelectedAttemptIds.length:selected.length;
+      const all=coachResultsList.querySelector('[data-attempt-select-all]');if(all){all.checked=boxes.length>0&&boxes.length===selected.length;all.indeterminate=selected.length>0&&selected.length<boxes.length;all.disabled=!boxes.length;}
+      const count=coachResultsList.querySelector('[data-attempt-selection-count]');if(count)count.textContent=allSelectedAttemptIds?`${totalSelected} selected across all pages`:`${selected.length} selected`;
+      const remove=coachResultsList.querySelector('[data-delete-attempts]');if(remove)remove.disabled=!totalSelected;
+      for(const input of boxes)input.closest('tr')?.classList.toggle('attempt-row-selected',input.checked);
+    };
+    coachResultsList.querySelector('[data-attempt-clear]')?.addEventListener('click',()=>{allSelectedAttemptIds=null;coachResultsList.querySelectorAll('[data-attempt-select]').forEach(input=>input.checked=false);updateAttemptSelection();});
+    coachResultsList.querySelector('[data-attempt-select-matching]')?.addEventListener('click',async event=>{
+      const button=event.currentTarget;button.disabled=true;
+      try{const selection=await diqApiRequest(`reports/team/${encodeURIComponent(staffTeamId())}/selection?${coachResultsQuery()}`,{cache:'no-store'});if(attemptSelectionScope!==selectionScope||!button.isConnected)return;allSelectedAttemptIds=selection.ids;updateAttemptSelection();}
+      catch(error){setCoachResultsStatus(error.message||'Unable to select matching attempts.','error');}
+      finally{button.disabled=false;}
+    });
+    coachResultsList.querySelector('[data-attempt-select-all]')?.addEventListener('change',event=>{allSelectedAttemptIds=null;coachResultsList.querySelectorAll('[data-attempt-select]:not(:disabled)').forEach(input=>input.checked=event.target.checked);updateAttemptSelection();});
+    coachResultsList.querySelectorAll('[data-attempt-select]').forEach(input=>input.addEventListener('change',()=>{if(allSelectedAttemptIds){allSelectedAttemptIds=input.checked?[...new Set([...allSelectedAttemptIds,input.dataset.attemptSelect])]:allSelectedAttemptIds.filter(id=>id!==input.dataset.attemptSelect);}updateAttemptSelection();}));
+    coachResultsList.querySelectorAll('[data-attempt-row]').forEach(row=>row.addEventListener('click',event=>{if(event.target.closest('button,a,input'))return;const checkbox=row.querySelector('[data-attempt-select]');if(checkbox){if(!checkbox.disabled){checkbox.checked=!checkbox.checked;checkbox.dispatchEvent(new Event('change'));}}else row.querySelector('[data-attempt-index]')?.click();}));
+    updateAttemptSelection();
+    coachResultsList.querySelector('[data-delete-attempts]')?.addEventListener('click',async()=>{
+      const ids=allSelectedAttemptIds?[...allSelectedAttemptIds]:[...coachResultsList.querySelectorAll('[data-attempt-select]:checked:not(:disabled)')].map(input=>input.dataset.attemptSelect);
+      if(!ids.length)return;
+      const selected=attempts.filter(attempt=>ids.includes(attempt.id));
+      const names=allSelectedAttemptIds?'Selection covers all pages of the current team, player, and report filters.':selected.map(attempt=>`${attempt.playerName||'Player'} · ${coachSituationName(attempt)}`).join('\n');
+      if(!window.confirm(`Permanently delete ${ids.length} ${ids.length===1?'attempt':'attempts'}?\n${names}\n\nResults and reports will be recalculated. Linked practice progress will be rebuilt from remaining attempts. If no qualifying result remains, that situation becomes pending again and an otherwise active or completed practice may reopen. Closed, canceled, and archived practices remain inactive. Other attempts and player accounts are kept. This cannot be undone.`))return;
+      const teamId=staffTeamId();
+      coachResultsList.inert=true;
+      setCoachResultsStatus('Deleting selected attempts…','pending');
+      try{
+        await diqApiRequest('attempts/delete',{method:'POST',body:JSON.stringify({ids,confirmation:'DELETE'})});
+        if(staffTeamId()!==teamId)return;
+        allSelectedAttemptIds=null;coachResultsPage=1;coachResultsOptionsTeamId='';
+        await loadCoachDatabaseReport();
+        setCoachResultsStatus(`${ids.length} ${ids.length===1?'attempt':'attempts'} deleted. Practice progress recalculated.`,'success');
+      }catch(error){setCoachResultsStatus(error.message||'Attempts could not be deleted.','error');}
+      finally{coachResultsList.inert=false;}
+    });
     coachResultsList.querySelectorAll('[data-attempt-index]').forEach(button => {
       button.addEventListener('click', () => {
         const attempt = attempts[Number(button.dataset.attemptIndex)];

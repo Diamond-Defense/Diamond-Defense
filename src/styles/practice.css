@@ -75,3 +75,14 @@ body.player-experience #appWorkspace>#practiceWorkspace:has(#playerPracticeView:
 #playerPracticeList .practice-start-rules strong{color:var(--text-primary);}
 #playerPracticeList .practice-start-rules ul{margin:6px 0 0;padding-left:18px;}
 #playerPracticeList .practice-start-rules li+li{margin-top:4px;}
+
+.practice-deletion-dialog{width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 32px);box-sizing:border-box;overflow:auto;padding:24px;border:1px solid var(--border);border-radius:var(--radius-panel);background:var(--surface);color:var(--text-primary);box-shadow:var(--shadow-raised);}
+.practice-deletion-dialog::backdrop{background:var(--overlay);}
+.practice-deletion-dialog h2{margin:0;font-size:22px;}
+.practice-deletion-dialog p{line-height:1.5;overflow-wrap:anywhere;}
+.practice-deletion-dialog fieldset{display:grid;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;}
+.practice-deletion-dialog label{display:flex;align-items:flex-start;gap:10px;line-height:1.5;}
+.practice-deletion-dialog input[type=radio]{flex:none;width:18px;height:18px;margin:4px 0;}
+.practice-deletion-dialog small{display:block;color:var(--text-secondary);font-size:13px;}
+.practice-deletion-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:20px;}
+.practice-deletion-error{color:var(--error);}
