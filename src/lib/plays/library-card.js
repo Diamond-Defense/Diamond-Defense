@@ -6,7 +6,7 @@ import {libraryBallDetails,occupancyLabel} from './library.js';
 // to the current user; rendering never fetches or broadens that catalog.
 export function libraryCardModel(record,type='situation',extra={}){
  const hit=type==='board'?record.battedBall?.destination:record.hit;
- const location=hit&&Number.isFinite(hit.x)&&Number.isFinite(hit.y)?inferBallLocation(hit):'';
+ const location=record.playKind!=='no_contact'&&hit&&Number.isFinite(hit.x)&&Number.isFinite(hit.y)?inferBallLocation(hit):'';
  const details=libraryBallDetails(record,type,location);
  const savedTitle=extra.title||record.title||'Untitled';
  const embeddedVariation=savedTitle.match(/\s+[—–]\s+(variation\s*(?:[a-z]+|\d+))\s*$/i)?.[1]||'';

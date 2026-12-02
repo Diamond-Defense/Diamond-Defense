@@ -44,7 +44,15 @@
     "admin:password:preview": "node scripts/update-admin-password.mjs --remote --database diamond-defense-preview --env preview",
     "admin:password:production": "node scripts/update-admin-password.mjs --remote --database diamond-defense-production --env production --create-if-missing",
     "verify": "node scripts/verify.mjs",
-    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs"
+    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs",
+    "verify:builder:phase1": "node scripts/verify-builder.mjs 1",
+    "verify:builder:phase2": "node scripts/verify-builder.mjs 2",
+    "verify:builder:phase3": "node scripts/verify-builder.mjs 3",
+    "verify:builder:phase4": "node scripts/verify-builder.mjs 4",
+    "verify:builder:phase5": "node scripts/verify-builder.mjs 5",
+    "verify:builder:phase6": "node scripts/verify-builder.mjs 6",
+    "verify:builder:phase7": "node scripts/verify-builder.mjs 7",
+    "verify:builder:all": "node scripts/verify-builder.mjs all"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.0",

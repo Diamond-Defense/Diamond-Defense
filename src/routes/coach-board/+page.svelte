@@ -1,5 +1,9 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte';
+  import {runnerOutcomeSvg,runnerOutcomeLabel} from '$lib/plays/runner-outcomes.js';
+  import {openingPlayback} from '$lib/plays/animation.js';
+  import {trainingPlayIssues} from '$lib/plays/authoring.js';
+  import {planBoardEdit} from '$lib/plays/editing.js';
   import {emptyHistory,recordHistory,stepHistory} from '$lib/plays/history.js';
   import {importBoardFile,exportBoardFile,boardFileName} from '$lib/plays/board-transfer.js';
   import { TEACHING_CATEGORIES, SITUATION_DIFFICULTIES } from '$lib/domain/situation-metadata';
@@ -23,11 +27,11 @@
   import { asset } from '$app/paths';
   import { paintHitVisuals } from '$lib/plays/hit-visuals.js';
   import fieldImage from '$lib/assets/diamond-defense-soft-field.png';
-  import { FIELDING_NUMBERS, tokenMetrics, createOffenseNumbers, positionThrownBall, positionRunnerChip } from '$lib/plays/token-presentation.js';
+  import { FIELDING_NUMBERS, tokenMetrics, createOffenseNumbers, displayPlaybackPositions, positionThrownBall } from '$lib/plays/token-presentation.js';
   import { BASES_NATIVE, IMG_W, IMG_H } from '$lib/plays/field.js';
   import { newBoard, clone, POSITIONS, BALL_TYPES, hitFielding, cleanPath, fromSituation, toSituation, upgradeBoard } from '$lib/plays/board.js';
   import {RUN_RESULTS,hasCustomRunning,runningDestination,useAutomaticRunning} from '$lib/plays/running.js';
-  import { MAX_STEPS, playSteps, hitStep, isAuthoredStep, movementStep, removeStep, stepMovementIndex, stepPositions, throwStep } from '$lib/plays/steps.js';
+  import { MAX_STEPS, playSteps, hitStep, isAuthoredStep, movementStep, stepMovementIndex, stepPositions, throwStep } from '$lib/plays/steps.js';
   import { throwLegs, MAX_SEGMENTS, segmentStart, reconcileSegments, eventOptions, conditionValue, parseCondition } from '$lib/plays/segments.js';
   import { consolidateSituationRelay, situationDraft, situationPlayIssues, writeHandoff, readHandoff, clearHandoff } from '$lib/plays/authoring.js';
   import { presentationStatus } from '$lib/plays/presentation.js';
@@ -57,7 +61,11 @@
   const alignment=$derived(!currentStep);
   let frame=$state(null), running=$state(false), message=$state(''), busy=$state(false);
   let boardId=$state(''), revision=$state(0);
-  let field, tools, layout, playback,moreMenu;
+  let field, tools, layout, playback;
+  let moreMenu=$state(null);
+  let publishNotice=$state(''),publishNoticeTimer;
+  function showPublishNotice(text){clearTimeout(publishNoticeTimer);publishNotice=text;publishNoticeTimer=setTimeout(()=>publishNotice='',5000);}
+  onDestroy(()=>clearTimeout(publishNoticeTimer));
   let movementEditor=$state(null), throwEditor=$state(null), ballEditor=$state(false), outcomesOpen=$state(false);
   let drag=$state(null), ballDrag=$state(null);
   let presentationControlsOpen=$state(false);
@@ -80,7 +88,7 @@
     try{
       presentationPlay=compilePlay(board,{coachBoard:true});
       presentationReturn={savingSituation};presentationOrigin=origin;
-      stop();playback=createPlayback(presentationPlay,value=>frame=value,value=>running=value,{rate:TEACHING_PLAYBACK_RATE,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});
+      stop();playback=createPlayback(presentationPlay,value=>frame=value,value=>running=value,{finalSpacing:true,rate:TEACHING_PLAYBACK_RATE,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});
       playback.setSpeed(Number(speed));playback.restart();presentationControlsOpen=false;presenting=true;
       previousOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
       requestAnimationFrame(()=>document.getElementById('presentationLibrary')?.focus());
@@ -98,13 +106,17 @@
   }
   function teach(action){if(presenting&&presentationControlsOpen)return;if(action==='toggle'){if(running)playback.pause();else playback.play();}else if(action==='previous')playback.step(-1);else if(action==='next')playback.step(1);else playback.restart();}
 
-  const brandLogo = asset('/diamond-defence-classic.png');
 
-  const editorPanels=[
-    {id:'details',label:'Details'},
-    {id:'timeline',label:'Play timeline'},
-    {id:'review',label:'Review'}
-  ];
+
+  const editorPanels=$derived([
+    {id:'details',label:'Details',icon:'details'},
+    {id:'setup',label:'Starting setup',icon:'setup'},
+    {id:'timeline',label:'Build the play',icon:'timeline'},
+    ...(trainingMode?[{id:'challenge',label:'Player challenge',icon:'challenge'}]:[]),
+    {id:'review',label:trainingMode?'Review & publish':'Review',icon:'review'}
+  ]);
+  let timelineListOpen=$state(true), rememberedStep=$state(null);
+  const stageIndex=$derived(editorPanels.findIndex(panel=>panel.id===editorPanel));
   let editorPanel=$state('timeline'), trainingDetails=$state(null), targetPosition=$state('P'), scoringOpen=$state(false);
   const trainingMode=$derived(linkedSituation!==null);
   const hasThrows=$derived(board.playSeq.length>0||board.playSeq2.length>0);
@@ -113,22 +125,21 @@
     editorPanel=panel;
     savingSituation=panel==='review';
     if(tools)tools.scrollTop=0;
-    selectStep(null);
+    const resume=panel==='timeline'&&steps.some(step=>step.id===rememberedStep)?rememberedStep:null;
+    selectStep(resume,pickupPreviewActive);
+    timelineListOpen=!resume;
+    if(panel==='challenge')scoringOpen=true;
   }
   function playerPreview(solution){
     try {
       stop();
       const draft=draftSituation();
       const preview=fromSituation(draft);
-      if(!preview.battedBall)throw new Error('Set the landing spot on the timeline before previewing.');
-      if(!solution){
-        preview.movements={};preview.playSeq=[];preview.playSeq2=[];
-        delete preview.steps;delete preview.throwSteps;
-        for(const id of Object.keys(preview.runners)) if(id!=='batter') delete preview.runners[id];
-      }
-      const play=compilePlay(preview,{showHitFlight:true});
-      const rate=solution?TEACHING_PLAYBACK_RATE:play.ballDuration/(hitFlightDuration(preview.battedBall.type,true)/TEACHING_PLAYBACK_RATE);
-      playback=createPlayback(play,value=>frame=value,value=>running=value,{rate,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});
+      if(!preview.battedBall&&!preview.delivery)throw new Error('Add contact or a pitch before previewing.');
+      const full=compilePlay(preview,{showHitFlight:true});
+      const play=solution?full:openingPlayback(full);
+      const rate=solution||!preview.battedBall?TEACHING_PLAYBACK_RATE:play.ballDuration/(hitFlightDuration(preview.battedBall.type,true)/TEACHING_PLAYBACK_RATE);
+      playback=createPlayback(play,value=>frame=value,value=>running=value,{finalSpacing:true,rate,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});
       playback.play();
     }catch(error){message=error.message;}
   }
@@ -161,12 +172,13 @@
   }
   function textEditing(event,active){if(event.target.matches('input:not([type]),input[type=text],textarea'))historyText=active;}
   const dirty=$derived(pendingSituation||!!cleanSnapshot&&editorSnapshot()!==cleanSnapshot);
-  function allowReplace(){return !dirty||window.confirm('Discard unsaved edits and open another Board or Situation?');}
+  function allowReplace(){return !hasEditor||!dirty||window.confirm('Discard unsaved edits and open another Board or Situation?');}
   function newPlay(){
     if(!allowReplace())return false;
     libraryReturnToMain=false;hasEditor=true;
     restoreBoard({board:newDesignerBoard(),id:'',revision:0});
-    message='New Board.';
+    selectEditorPanel('details');
+    message='New Board. Name it, set the starting setup, then build the play.';
     return true;
   }
   function restoreSituation(situation, baseline=situation, reason='', panel='timeline'){
@@ -180,6 +192,7 @@
     const {desc,primaryCategory,difficulty,relatedCategories,targets,audience,seqNote,suggestedDivisions}=situation;
     trainingDetails=clone({desc,primaryCategory,difficulty,relatedCategories,targets,audience:audience||{},seqNote:seqNote||'',suggestedDivisions:suggestedDivisions||[]});
     syncPlayOutcome();
+    if(!situation.revision)board.playbackPolicy='events-v1';
     selectEditorPanel(panel);
     cleanSnapshot=editorSnapshot();
     message='Situation loaded for editing.';
@@ -188,10 +201,11 @@
     if(!trainingMode||!savingSituation)return [];
     const draft=draftSituation();
     const issues=situationPlayIssues(draft).map(issue=>issue.message);
+    if(board.playbackPolicy==='events-v1')issues.push(...(fieldingSummary?.timingWarnings||[]));
     if(!draft.title.trim())issues.push('Add a situation name.');
     try{normalizeAudience(draft.audience);}catch(error){issues.push(error.message);}
     issues.push(...validateSituationOutcomes(draft,draft.playOutcome,draft.runnerOutcomes));
-    if(hasPreContactActions())issues.push('Remove pre-contact actions before publishing a training situation.');
+    issues.push(...trainingPlayIssues(board));
     return issues;
   });
   let relatedRecords=$state([]);
@@ -282,6 +296,7 @@
   const caughtInAir=$derived(!!board.battedBall&&hitFielding(board.battedBall)==='caught');
   const catchResult=$derived(board.battedBall?.type==='line_drive'?'caught_line':'caught_fly');
   const playResults=$derived.by(()=>{
+    if(board.delivery&&!board.battedBall)return ['pitch','stolen_base','caught_stealing'];
     const hasRunners=['first','second','third'].some(base=>board.runners[base]);
     const canRecordTwoOuts=board.outs<2;
     if(caughtInAir)return [
@@ -313,6 +328,7 @@
     confirmed=false;
     result=value;
     if(caughtInAir)applyRecommendedOutcomes();
+    updateRunningOutcomes();
   }
   function changeHitField(key,value){
     const wasCaught=caughtInAir;
@@ -330,7 +346,7 @@
   }
   function updateRunningOutcomes(){
     board.running={result:RUN_RESULTS.includes(result)?result:batterResult==='out'?'out':'single',taggedUp:{...taggedUp},destinations:{
-      batter:batterResult,
+      batter:batterResult==='at_bat'?'hold':batterResult,
       ...Object.fromEntries(['first','second','third'].filter(base=>board.runners[base]).map(base=>[base,runnerResults[base]||'hold'])),
     }};
   }
@@ -341,11 +357,7 @@
     if(!value)return;
     const contact=hitStep(board);
     if(!contact)return;
-    edit();
-    board.steps=[...steps];
-    board.playSeq=value.split(',');
-    board.playSeq2=[];
-    board.throwSteps=board.playSeq.slice(1).map(()=>contact);
+    askEdit({kind:'replaceThrows',sequence:value.split(','),stepId:contact},'Relay template applied.');
   }
   const canReplaceThrows=$derived(!Object.values(board.movements).flat().some(segment=>segment.start?.throwIndex));
   const reviewWarnings=$derived.by(()=>{
@@ -364,7 +376,7 @@
   });
   function openPlayerPreview(){
     try{
-      if(!board.battedBall)throw new Error('Set the landing spot on the timeline before previewing.');
+      if(!board.battedBall&&!board.delivery)throw new Error('Add contact or a pitch before previewing.');
       const draft=draftSituation();
       writeHandoff(sessionStorage,data.userId,'player-preview',draft,situationBaseline,rationale);
       leaving=true;
@@ -401,15 +413,6 @@
     trainingDetails.targets[id]={...resolvedTarget(id,target),enabled};
     if(enabled&&board.movements[id]?.length)setTargetLink(id,'final');
   }
-  function rememberTargetCenters(){
-    if(trainingMode)trainingDetails.targets=clone(resolvedTargets);
-  }
-  function detachMissingTargetLinks(){
-    if(!trainingMode)return;
-    for(const [id,target] of Object.entries(trainingDetails.targets)){
-      if(target.follow&&linkedMovementIndex(id,target)<0)setTargetLink(id,'saved');
-    }
-  }
   function draftSituation(){
     const draft={...situationDraft(board,linkedSituation),...outcomeMetadata()};
     return trainingMode ? {...draft,...trainingDetails,ballLocation:inferBallLocation(draft.hit),targets:resolvedTargets,relatedCategories:(trainingDetails.relatedCategories||[]).filter(id=>id!==trainingDetails.primaryCategory)} : draft;
@@ -419,7 +422,6 @@
 
   function navigateFromPresentation(event){if(!allowReplace()){event.preventDefault();return;}playback?.pause();leaving=true;}
 
-  function backToField(event){if(dirty&&!window.confirm('Leave without saving these edits?')){event.preventDefault();return;}leaving=true;}
 
   let metrics=$state(tokenMetrics(800,800*IMG_H/IMG_W));
   let throwSequence=$state('playSeq'), speed=$state(1);
@@ -453,6 +455,15 @@
   const outTypes=[['force','Force'],['tag','Tag'],['catch','Catch'],['batter_first','Batter retired before first'],['other','Other']];
   let recordingMovement=$state(false), redrawArmed=$state(false);
   const redraw=$derived(redrawArmed?movementEditor:null);
+  const fieldMode=$derived(pickupPreviewActive?{text:'Suggested pickup preview — draft unchanged',cancel:'Stop preview'}:presenting||frame?null:redraw?{text:`Redrawing ${redraw.id} route`,cancel:'Cancel redraw'}:stepBall?{text:board.battedBall||newHitResult?'Placing batted ball — choose its destination on the field':'Placing batted ball — choose a hit result in the sidebar',cancel:'Cancel placement'}:selectingThrow?{text:stepThrowFrom?`Selecting receiver for ${stepThrowFrom} — choose a fielder`:'Selecting thrower — choose a fielder',cancel:'Cancel throw'}:recordingMovement?{text:'Recording movement — drag a fielder or runner',cancel:'Cancel movement'}:ballEditor?{text:'Editing ball destination — drag the ball to move it',cancel:'Done'}:null);
+  function cancelFieldMode(){
+    if(pickupPreviewActive){stopPickupPreview();return;}
+    if(redraw){cancel();redrawArmed=false;return;}
+    if(recordingMovement){cancel();recordingMovement=false;return;}
+    if(selectingThrow){selectingThrow=false;stepThrowFrom=null;return;}
+    stepBall=false;ballEditor=false;newHitResult='';
+  }
+
   const positions=$derived.by(()=>{
     if(frame)return frame.positions;
     const starts={...board.defenders,...board.runners};
@@ -464,14 +475,12 @@
     }
     return starts;
   });
-  const displayPositions=$derived.by(()=>Object.fromEntries(Object.entries(positions).map(([id,p])=>[
-    id, !POSITIONS.includes(id)&&(presenting||frame)?positionRunnerChip(p,positions,metrics):p
-  ])));
+  const displayPositions=$derived(displayPlaybackPositions(positions,metrics,frame?.spacingProgress||0));
   const beforePitchStep=$derived(currentStep?.timing==='pre_pitch'||stepId==='pre_pitch');
-  const canAddHit=$derived(!board.battedBall&&!beforePitchStep&&!stepThrows.length);
+  const canAddHit=$derived(!board.delivery&&!board.battedBall&&!beforePitchStep&&!stepThrows.length);
   const actionInProgress=$derived(recordingMovement||stepBall||selectingThrow||ballEditor||!!movementEditor||throwEditor!==null||!!drag);
   const canThrowAfterHit=$derived.by(()=>{
-    const hit=hitStep(board,steps);
+    const hit=hitStep(board,steps)||board.delivery?.stepId;
     return !!hit&&steps.findIndex(step=>step.id===stepId)>=steps.findIndex(step=>step.id===hit);
   });
   const runnersOnBase=$derived(['first','second','third'].some(base=>board.runners[base]));
@@ -481,6 +490,24 @@
   let stepPreview=$state(false);
   const stepMovements=$derived(Object.entries(board.movements).flatMap(([id,segments])=>
     segments.flatMap((segment,index)=>movementStep(segment,index,steps)===stepId?[{id,index}]:[])));
+  function timelineSummary(id){
+    const parts=[];
+    if(board.battedBall&&hitStep(board)===id)parts.push('Batted ball');
+    if(board.delivery?.stepId===id)parts.push('Pitch · batter at bat');
+    let defense=0,offense=0;
+    for(const [actor,segments] of Object.entries(board.movements))for(const [index,segment] of segments.entries()){
+      if(movementStep(segment,index,steps)===id){if(POSITIONS.includes(actor))defense++;else offense++;}
+    }
+    if(defense)parts.push(`${defense} defensive ${defense===1?'movement':'movements'}`);
+    if(offense)parts.push(`${offense} batter/runner ${offense===1?'movement':'movements'}`);
+    const chains=[];
+    for(const leg of throwLegs(board).filter(leg=>throwStep(board,leg.index,steps)===id)){
+      const chain=chains[chains.length-1];
+      if(chain&&chain[chain.length-1]===leg.from)chain.push(leg.to);else chains.push([leg.from,leg.to]);
+    }
+    parts.push(...chains.map(chain=>chain.join(' → ')));
+    return parts.join(' · ')||'No actions yet';
+  }
   const actionGroups=$derived.by(()=>{
     const groups=new Map();
     function add(cue,action){
@@ -508,6 +535,20 @@
     const options=['step',...eventOptions(board,1).map(option=>option.value)];
     return [...groups].sort(([a],[b])=>options.indexOf(a)-options.indexOf(b));
   });
+  let groupActionsBy=$state('task');
+  const taskSections=$derived.by(()=>{
+    const actions=actionGroups.flatMap(([,items])=>items);
+    return [
+      {id:'ball',label:'Ball and outcome',actions:actions.filter(a=>a.kind==='hit')},
+      {id:'defense',label:`Defense · ${actions.filter(a=>a.kind==='move'&&POSITIONS.includes(a.id)).length} movements`,actions:actions.filter(a=>a.kind==='move'&&POSITIONS.includes(a.id))},
+      {id:'offense',label:'Batter & runner movements',actions:actions.filter(a=>a.kind==='move'&&!POSITIONS.includes(a.id))},
+      {id:'throws',label:'Throws',actions:actions.filter(a=>a.kind==='throw')}
+    ].filter(section=>section.actions.length);
+  });
+  const selectedStepIndex=$derived(steps.findIndex(step=>step.id===stepId));
+  const activeActionTitle=$derived(movementEditor?`${movementEditor.id} · Movement ${movementEditor.index+1}`:ballEditor?'Batted ball':outcomesOpen?'Play outcomes':throwEditor!==null?'Throw settings':'');
+  function actionIsOpen(action){return action.kind==='hit'?ballEditor||outcomesOpen:action.kind==='move'?movementEditor?.id===action.id&&movementEditor.index===action.index:throwEditor===action.leg.index;}
+  function resolvedMovementSeconds(id,index){const track=fieldingSummary?.tracks.find(t=>t.id===id&&t.index===index&&!t.automatic);return track?Number((track.duration/NORMAL_SECOND).toFixed(1)):null;}
   function cueLabel(cue){
     if(cue==='step')return 'At step start';
     if(cue==='ball_fielded')return fieldingSummary?.fielder?`After ${fieldingSummary.fielder} ${fieldingSummary.caught?'catches':'fields'} the ball`:'After the ball is fielded';
@@ -517,7 +558,7 @@
   // Render the shared frame directly across delivery, contact, hit and throws.
   // A contact offset would jump forward and freeze until the flight caught up.
   const stepBallPosition=$derived.by(()=>{
-    if(!currentStep)return null;
+    if(!currentStep)return board.delivery&&!board.battedBall?board.defenders.P:null;
     if(!editingStep)return ball;
     if(ballEditor&&hitStep(board)===stepId)return ballDrag?.position||ball;
     const index=steps.findIndex(step=>step.id===stepId);
@@ -526,7 +567,7 @@
       const order=steps.findIndex(step=>step.id===throwStep(board,leg.index,steps));
       return order>=0&&order<=index;
     }).at(-1);
-    return latest?positions[latest.to]:hitIndex>=0&&hitIndex<=index?ball:null;
+    return latest?positions[latest.to]:hitIndex>=0&&hitIndex<=index?ball:board.delivery&&!board.battedBall?positions.P:null;
   });
   const visibleBall=$derived((presenting||frame)
     ? (frame?.time>0?positionThrownBall(frame,metrics):null)
@@ -535,15 +576,17 @@
     const response=await fetch(url,options);const value=await response.json();
     if(!response.ok) throw new Error(value.error || value.message || 'Request failed.');return value;
   }
-  function stop(){playback?.dispose();playback=null;running=false;frame=null;stepPreview=false;}
+  let pickupPreviewActive=$state(false);
+  function stopPickupPreview(){stop();message='Suggested pickup preview stopped. The draft is unchanged.';}
+  function stop(){pickupPreviewActive=false;playback?.dispose();playback=null;running=false;frame=null;stepPreview=false;}
   function edit(){stop();confirmed=false;}
-  function resetActionEditors(){
+  function resetActionEditors(preservePickupPreview=false){
     addStepOpen=false;
     recordingMovement=false;
     redrawArmed=false;
     ballDrag=null;
     renameDraft=null;
-    stop();
+    if(!preservePickupPreview||!pickupPreviewActive)stop();
     movementEditor=null;
     throwEditor=null;
     ballEditor=false;
@@ -554,19 +597,31 @@
   }
   const suggestedStepNames=['Before the pitch','Pitch','Contact','Field the ball','Cover and back up','Cutoff and relay','Throw to a base','Pickoff'];
   let renameDraft=$state(null), renameInput=$state(null), renameButton=$state(null);
-  function selectStep(id){
-    resetActionEditors();
+  function selectStep(id,preservePickupPreview=false){
+    resetActionEditors(preservePickupPreview);
     stepId=id;
+    if(id){rememberedStep=id;timelineListOpen=false;}
+    if(tools)tools.scrollTop=0;
     if(!id)scoringOpen=false;
   }
+  function showStepList(){resetActionEditors();rememberedStep=null;timelineListOpen=true;}
   let addStepOpen=$state(false);
   const canAddBeforePitch=$derived(!steps.some(step=>step.timing==='pre_pitch'||step.id==='pre_pitch'));
-  function addStep(beforePitch=false){
+  function addStep(beforePitch=false,name=null){
     addStepOpen=false;
     const id=`step-${crypto.randomUUID()}`;
-    const step=beforePitch?{id,name:'Before the pitch',timing:'pre_pitch'}:{id,name:`Step ${steps.length+2}`};
+    const step=beforePitch?{id,name:'Before the pitch',timing:'pre_pitch'}:{id,name:name||`Step ${steps.length+2}`};
     board.steps=beforePitch?[step,...steps]:[...steps,step];
     selectStep(id);
+  }
+  function addPitch(){
+    if(board.battedBall){message='This play already has contact. Keep its contact sequence or create a new no-contact play.';return;}
+    edit();
+    if(!currentStep||timelineListOpen)addStep(false,'Pitch');
+    board.playbackPolicy='events-v1';board.delivery={durationMs:500,stepId};
+    board.running.destinations.batter='hold';result='pitch';batterResult='at_bat';outsRecorded=0;confirmed=false;
+    for(const id of ['first','second','third'].filter(id=>board.runners[id])){board.running.destinations[id]||='hold';runnerResults[id]=board.running.destinations[id];}
+    message='Pitch added. The batter remains at bat. Add runner movements on pitch start and throws after receipt.';
   }
   function beginMovement(){
     resetActionEditors();
@@ -587,20 +642,46 @@
     await tick();
     renameButton?.focus();
   }
+  let pendingEdit=$state(null),editDialog=$state(null),editMode=$state('move'),editTarget=$state(''),editCue=$state('step');
+  const editProposal=$derived.by(()=>{
+    if(!pendingEdit)return null;
+    try{return {plan:planBoardEdit(board,{...pendingEdit.operation,...(pendingEdit.operation.kind==='deleteStep'?{mode:editMode,targetId:editTarget}:{}),repairCue:editCue},trainingDetails?.targets||{})};}
+    catch(error){return {error:error.message};}
+  });
+  $effect(()=>{if(pendingEdit&&editDialog&&!editDialog.open)editDialog.showModal();});
+  function askEdit(operation,success){
+    stop();
+    editMode=operation.mode||'move';editTarget=operation.targetId||'';editCue=operation.repairCue||'step';
+    try{
+      const plan=planBoardEdit(board,operation,trainingDetails?.targets||{});
+      if(!plan.needsReview){applyEditPlan(plan,success);return;}
+    }catch{/* Keep the draft unchanged and explain the conflict in the review. */}
+    pendingEdit={operation,success};
+  }
+  function applyEditPlan(plan,success){
+    history=recordHistory(history,editorSnapshot());
+    edit();board=plan.board;
+    if(trainingDetails)trainingDetails.targets=plan.targets;
+    const operation=plan.operation;
+    if(operation.kind==='deleteMovement')movementEditor=null;
+    if(operation.kind==='deleteThrow')throwEditor=null;
+    if(operation.kind==='deleteStep'){
+      if(!steps.length){result='single';batterResult='first';outsRecorded=0;taggedUp={};runnerResults=Object.fromEntries(['first','second','third'].filter(id=>board.runners[id]).map(id=>[id,runningDestination(board,id)]));outDetails={batter:{},first:{},second:{},third:{}};throwSequence='playSeq';ballType='ground_ball';}
+      selectStep(steps.at(-1)?.id||null);
+    }
+    if(operation.kind==='removeRunner'){
+      delete runnerResults[operation.actor];delete taggedUp[operation.actor];delete outDetails[operation.actor];syncPlayOutcome();
+    }
+    redrawArmed=false;
+    pendingEdit=null;
+    message=success+(plan.effects.length?' '+plan.effects.join(' '):'');
+    history=recordHistory(history,editorSnapshot());
+  }
+  function acceptEdit(){if(editProposal?.plan)applyEditPlan(editProposal.plan,pendingEdit.success);}
+  function cancelEdit(){pendingEdit=null;message='Edit cancelled. Draft unchanged.';}
   function deleteStep(){
-    const lastStep=steps.length===1;
-    rememberTargetCenters();
-    removeStep(board,stepId);
-    detachMissingTargetLinks();
-    if(lastStep){
-      changeRunningResult('single');
-      ballType='ground_ball';
-      outsRecorded=0;
-      taggedUp={};
-      throwSequence='playSeq';
-    }else edit();
-    selectStep(steps.at(-1)?.id||null);
-    message=lastStep?'Step deleted. Starting alignment is ready for a new play.':'Step deleted. Any hit or throws were kept in the adjacent step.';
+    const others=steps.filter(step=>step.id!==stepId);
+    askEdit({kind:'deleteStep',id:stepId,mode:others.length?'move':'delete',targetId:others.at(-1)?.id||''},'Step removed.');
   }
   function beginThrow(pickoff=false){
     stop();
@@ -661,49 +742,28 @@
       }
     }
   }
+  function toggleActionEditor(kind,index=null){
+    const wasOpen=kind==='ball'?ballEditor:kind==='outcomes'?outcomesOpen:throwEditor===index;
+    resetActionEditors();
+    redrawArmed=false;
+    if(!wasOpen){if(kind==='ball')ballEditor=true;else if(kind==='outcomes')outcomesOpen=true;else throwEditor=index;}
+  }
   function openStepMovement(id,index,toggle=true){
     stop();
     redrawArmed=false;
     stepBall=false;
     selectingThrow=false;
+    outcomesOpen=false;
     movementEditor=toggle&&movementEditor?.id===id&&movementEditor.index===index?null:{id,index};
     ballEditor=false;
     throwEditor=null;
   }
-  function editThrow(leg, endpoint, value){
-    const key=leg.stage?'playSeq2':'playSeq';
-    const offset=leg.stage?Math.max(0,board.playSeq.length-1):0;
-    const index=leg.index-offset-(endpoint==='from'?1:0);
-    edit();
-    board[key][index]=value;
-  }
-  function deleteThrow(leg){
-    const key=leg.stage?'playSeq2':'playSeq';
-    const offset=leg.stage?Math.max(0,board.playSeq.length-1):0;
-    const receiverIndex=leg.index-offset;
-    if(board[key][receiverIndex+1]===leg.from){
-      message='Delete the following throw first to keep the relay connected.';
-      return;
-    }
-    const links=throwLegs(board).map(item=>throwStep(board,item.index,steps));
-    edit();
-    board.steps=[...steps];
-    board[key].splice(leg.index-offset,1);
-    if(board[key].length===1)board[key]=[];
-    links.splice(leg.index-1,1);
-    board.throwSteps=links;
-    for(const segments of Object.values(board.movements)){
-      for(const segment of segments){
-        const index=segment.start?.throwIndex;
-        if(index===leg.index)segment.start={event:segment.stepId?'step':'contact'};
-        else if(index>leg.index)segment.start={...segment.start,throwIndex:index-1};
-      }
-    }
-    throwEditor=null;
-  }
+  function editThrow(leg,endpoint,value){askEdit({kind:'editThrow',index:leg.index,endpoint,value},'Throw updated.');}
+  function deleteThrow(leg){askEdit({kind:'deleteThrow',index:leg.index,repairCue:'step'},'Throw deleted.');}
   function hydrate(value){
     savingSituation=false;
     resetActionEditors();
+    rememberedStep=null;groupActionsBy='task';
     stepId=null;
     board=upgradeBoard(value);
     board.runners.batter ||= clone(BASES_NATIVE.home);
@@ -713,8 +773,8 @@
     const initial=board.situationMetadata||board.sourceSituation;
     const outcome=initial?.playOutcome;
     confirmed=outcome?.reviewStatus==='ready';
-    result=outcome?.result||(board.running?.result==='out'?'groundout':board.running?.result||'single');
-    batterResult=outcome?.batterResult||runningDestination(board,'batter');
+    result=outcome?.result||(board.delivery&&!board.battedBall?'pitch':null)||(board.running?.result==='out'?'groundout':board.running?.result||'single');
+    batterResult=outcome?.batterResult||(board.delivery&&!board.battedBall?'at_bat':runningDestination(board,'batter'));
     outsRecorded=outcome?.outsRecorded??0;
     runnerResults={};taggedUp={};
     outDetails={batter:{type:outcome?.batterOutType,order:outcome?.batterOutOrder},first:{},second:{},third:{}};
@@ -775,6 +835,7 @@
       void libraryAction({type:entry.get('libraryType'),id:entry.get('libraryId')},entry.get('libraryAction'),entry.get('copyName'))
         .catch(error=>message=error.message).finally(()=>{busy=false;});
     }
+    if(data.designScope&&!data.initialSituation&&!transfer||!data.designScope&&!transfer&&!entry.has('libraryType')&&entry.get('import')!=='1')selectEditorPanel('details');
     cleanSnapshot=editorSnapshot();
     if(presentationTransfer)enterPresentation('details');
     else if(!transfer&&data.startInLibrary)libraryOpen=true;
@@ -798,8 +859,8 @@
   onDestroy(()=>playback?.dispose());
   function point(event){const r=field.getBoundingClientRect();return {x:Math.max(0,Math.min(IMG_W,(event.clientX-r.left)/r.width*IMG_W)),y:Math.max(0,Math.min(IMG_H,(event.clientY-r.top)/r.height*IMG_H))};}
   function down(event,id){
-    if(busy||savingSituation||presenting)return;
-    if(editorPanel!=='timeline'&&!stepBall)return;
+    if(busy||savingSituation||presenting||frame)return;
+    if(!['timeline','setup'].includes(editorPanel)&&!stepBall)return;
     if(redraw&&redraw.id!==id)return;
     if(trainingMode&&!POSITIONS.includes(id)&&!stepBall&&redraw?.id!==id)return;
     if(editingStep&&selectingThrow&&POSITIONS.includes(id)){event.preventDefault();chooseThrowFielder(id);return;}
@@ -835,39 +896,26 @@
       if(!redraw)selectTokenAction(id);
       return;
     }
-    confirmed=false;
+    const active=drag,wasRedraw=!!redraw;
+    let operation;
     if(!alignment){
-      drag.path.push(endpoint);
-      const segments=board.movements[drag.id]||[];
-      const existing=segments[drag.index];
-      const path=cleanPath(drag.path);
-      const replaces=existing&&movementStep(existing,drag.index,steps)===stepId;
-      board.steps=[...steps];
-      const action={...(replaces?existing:{}),path,stepId,start:replaces&&existing.start?existing.start:beforePitchStep?{event:'pre_pitch'}:isAuthoredStep(stepId)?{event:'step'}:parseCondition(stepId==='previous_movement'&&!drag.index?'contact':stepId)};
-      segments.splice(drag.index,replaces?1:0,action);
-      board.movements[drag.id]=segments;reconcileSegments(board,drag.id);
-      const target=trainingDetails?.targets[drag.id];
-      if(target&&target.enabled!==false&&!target.follow)setTargetLink(drag.id,'final');
-      if(drag.index<segments.length-1)message='Later movements reconnected to the new endpoint; preview them before saving.';
-    }
-    else {
-      const alignment=board.defenders[drag.id]||board.runners[drag.id];
-      alignment.x=endpoint.x;
-      alignment.y=endpoint.y;
-      if(board.movements[drag.id]){
-        reconcileSegments(board,drag.id);
-        message='Routes now start from the new alignment.';
-      }
-    }
-    if(redraw){
-      redrawArmed=false;
-      message='Route redrawn.';
+      active.path.push(endpoint);
+      const segments=board.movements[active.id]||[],existing=segments[active.index];
+      const replaces=!!existing&&movementStep(existing,active.index,steps)===stepId;
+      const segment={...(replaces?clone(existing):{}),path:cleanPath(active.path),stepId,start:replaces&&existing.start?existing.start:beforePitchStep?{event:'pre_pitch'}:isAuthoredStep(stepId)?{event:'step'}:parseCondition(stepId==='previous_movement'&&!active.index?'contact':stepId)};
+      operation={kind:'replaceMovement',actor:active.id,index:active.index,replaces,segment};
+    }else{
+      const original=JSON.parse(active.before).board;
+      const start=board.defenders[active.id]||board.runners[active.id];
+      Object.assign(start,original.defenders[active.id]||original.runners[active.id]);
+      operation={kind:'alignment',actor:active.id,point:endpoint};
     }
     drag=null;frame=null;
+    askEdit(operation,wasRedraw?'Route redrawn.':alignment?'Starting position updated.':'Movement recorded.');
   }
-  function cancel(){if(drag)restoreSnapshot(drag.before);drag=null;frame=null;}
+  function cancel(){if(!drag)return;restoreSnapshot(drag.before);drag=null;frame=null;}
   function startBallDrag(event){
-    if(!ballEditor||event.button!==0||ballDrag)return;
+    if(frame||!ballEditor||event.button!==0||ballDrag)return;
     event.preventDefault();
     stop();
     const origin=point(event);
@@ -896,7 +944,7 @@
     if(ballDrag?.pointer===event.pointerId)ballDrag=null;
   }
   function destination(event){
-    if(busy||presenting||savingSituation)return;
+    if(busy||presenting||savingSituation||frame)return;
     if(!stepBall)return;
     const existing=board.battedBall;
     if(!existing&&!RUN_RESULTS.includes(newHitResult))return;
@@ -913,8 +961,10 @@
     ballEditor=true;
     stepBall=false;
   }
-  function runner(base,enabled){edit();if(enabled)board.runners[base]=clone(BASES_NATIVE[base==='batter'?'home':base]);else{delete board.runners[base];delete board.movements[base];}runnerResults[base]=runningDestination(board,base);syncPlayOutcome();}
+  function runner(base,enabled){if(!enabled){askEdit({kind:'removeRunner',actor:base},'Runner removed.');return;}edit();if(enabled)board.runners[base]=clone(BASES_NATIVE[base==='batter'?'home':base]);else{delete board.runners[base];delete board.movements[base];}runnerResults[base]=runningDestination(board,base);syncPlayOutcome();}
   function tokenClick(event,id){
+    if(frame)return;
+    if(!busy&&!presenting&&editorPanel==='challenge'&&POSITIONS.includes(id)){targetPosition=id;scoringOpen=true;return;}
     if(busy||presenting||editorPanel!=='timeline'||event.detail!==0||redraw)return;
     if(editingStep&&selectingThrow&&POSITIONS.includes(id))chooseThrowFielder(id);
     else selectTokenAction(id);
@@ -962,15 +1012,13 @@
     edit();board.running={result:value,destinations:{}};
     result=value==='out'?'groundout':value;batterResult=runningDestination(board,'batter');
     for(const id of ['first','second','third'].filter(id=>board.runners[id]))runnerResults[id]=runningDestination(board,id);
+    if(Object.keys(board.runners).some(id=>hasCustomRunning(board,id)))message='Running result updated. Custom routes were kept; use automatic running to replace them.';
   }
   function changeRunningDestination(id,value){
     edit();board.running ||= {result:'single',destinations:{}};board.running.destinations[id]=value;
-    if(id==='batter')batterResult=value;else runnerResults[id]=value;
+    if(id==='batter')batterResult=board.delivery&&!board.battedBall?'at_bat':value;else runnerResults[id]=value;
   }
-  function deleteMovement(actor,index){edit();redrawArmed=false;rememberTargetCenters();const segments=board.movements[actor]||[];segments.splice(index,1);
-    if(segments.length){board.movements[actor]=segments;reconcileSegments(board,actor);if(segments[0].start?.event==='previous_movement')segments[0].start={event:'contact'};}
-    else delete board.movements[actor];detachMissingTargetLinks();movementEditor=null;message='Movement deleted. Remaining routes reconnected; preview before saving.';
-  }
+  function deleteMovement(actor,index){askEdit({kind:'deleteMovement',actor,index},'Movement deleted.');}
   function changeTiming(segment,value){edit();if(value==='automatic')delete segment.durationMs;else segment.durationMs=Math.max(250,movementDuration(segment));}
   function changeDuration(segment,event){
     if(!event.currentTarget.reportValidity())return;
@@ -988,7 +1036,8 @@
     try{
       stop();const preview=applyGroundFieldingSuggestion(board,pickupSuggestion);
       const play=compilePlay(preview,{coachBoard:true});
-      playback=createPlayback(play,value=>frame=value,value=>running=value,{rate:TEACHING_PLAYBACK_RATE,endTime:play.fieldingTime,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});
+      playback=createPlayback(play,value=>frame=value,value=>running=value,{finalSpacing:true,rate:TEACHING_PLAYBACK_RATE,endTime:play.fieldingTime,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});
+      pickupPreviewActive=true;
       playback.setSpeed(Number(speed));playback.play();
       message='Previewing the suggested ground pickup. The draft has not changed; use Stop preview to return.';
     }catch(error){message=error.message;}
@@ -999,7 +1048,7 @@
     message=suggestion.existing?'Suggested fielder and bounce applied. Existing routes were preserved; preview the approach before saving.':'Suggested fielder, ground travel and approach applied to the draft. Preview before saving.';
   }
   function timingFor(leg){return board.throwTimings?.find(item=>item.from===leg.from&&item.to===leg.to);}
-  function defaultTransfer(leg){return board.timingProfile===TIMING_PROFILE?suggestedTransferDuration(leg.index===1&&board.battedBall&&hitFielding(board.battedBall)==='ground'):0;}
+  function defaultTransfer(leg){return (board.playbackPolicy==='events-v1'||board.timingProfile===TIMING_PROFILE)?suggestedTransferDuration(leg.index===1&&board.battedBall&&hitFielding(board.battedBall)==='ground'):0;}
   function setThrowTiming(leg,field,value){
     const seconds=Number(value);if(!Number.isFinite(seconds))return;
     const bounds=field==='durationMs'?[.2,20]:[0,8];if(seconds<bounds[0]||seconds>bounds[1])return;
@@ -1021,7 +1070,7 @@
     catch(error){loadedBaseline=null;baselineError=error.message;}finally{event.currentTarget.value='';}
   }
   const fieldingSummary=$derived.by(()=>{try{return compilePlay(board,{coachBoard:true});}catch{return null;}});
-  function controls(){if(stepPreview)stop();if(!playback){const play=compilePlay(board,{coachBoard:true});playback=createPlayback(play,value=>frame=value,value=>running=value,{rate:TEACHING_PLAYBACK_RATE,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});frame=frameAt(play,0);playback.setSpeed(Number(speed));}return playback;}
+  function controls(){if(stepPreview||pickupPreviewActive)stop();if(!playback){const play=compilePlay(board,{coachBoard:true});playback=createPlayback(play,value=>frame=value,value=>running=value,{finalSpacing:true,rate:TEACHING_PLAYBACK_RATE,reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches});frame=frameAt(play,0);playback.setSpeed(Number(speed));}return playback;}
   function playbackAction(action){try{const controller=controls();controller[action]();}catch(e){message=e.message;}}
   const boardReviewIssue=$derived(editorPanel==='review'&&!trainingMode?previewIssues():'');
   function previewIssues(){try{compilePlay(board,{coachBoard:true});return '';}catch(e){return e.message;}}
@@ -1039,36 +1088,21 @@
     const playOutcome={...original.playOutcome,result,batterResult,outsRecorded:Number(outsRecorded),reviewStatus:confirmed?'ready':'needs_review'};
     delete playOutcome.batterOutType;delete playOutcome.batterOutOrder;
     if(batterResult==='out'){playOutcome.batterOutType=outDetails.batter.type||'other';if(outDetails.batter.order)playOutcome.batterOutOrder=outDetails.batter.order;}
-    return {playOutcome,runnerOutcomes,batterAdvance:{out:0,first:1,second:2,third:3,home:4}[batterResult]};
-  }
-  function hasPreContactActions(){
-    const timeline=playSteps(board);
-    const contact=timeline.findIndex(step=>step.id===hitStep(board,timeline));
-    return timeline.some(step=>step.timing==='pre_pitch'||['pre_pitch','pitch_started'].includes(step.id))
-      || Object.values(board.movements).some(segments=>segments.some((segment,index)=>{
-        if(['pre_pitch','pitch_started'].includes(segment.start?.event))return true;
-        if(segment.start?.event!=='step')return false;
-        const order=timeline.findIndex(step=>step.id===movementStep(segment,index,timeline));
-        return order>=0&&(contact<0||order<contact);
-      }))
-      || throwLegs(board).some(leg=>{
-        const index=timeline.findIndex(step=>step.id===throwStep(board,leg.index,timeline));
-        return index>=0&&(contact<0||index<contact);
-      });
+    return {playOutcome,runnerOutcomes,batterAdvance:{at_bat:0,out:0,first:1,second:2,third:3,home:4}[batterResult]};
   }
   function convertBoard(){
     try{
-      if(hasPreContactActions())throw new Error('Training starts at contact. Remove any pre-contact stages or pickoffs before converting.');
-      if(!board.battedBall)throw new Error('Add a batted ball before converting.');
+      const trainingIssues=trainingPlayIssues(board);if(trainingIssues.length)throw new Error(trainingIssues.join(' '));
+      if(!board.battedBall&&!board.delivery)throw new Error('Add contact or a pitch before converting.');
       const situation=toSituation(board,outcomeMetadata());
       restoreSituation(situation,null);
       message='Training draft opened. Review its scoring targets and outcomes before publishing.';
     }catch(error){message=error.message;}
   }
   async function publish(){busy=true;try{
-    if(!board.battedBall) throw new Error('Set the landing spot on the timeline before submitting.');
+    if(!board.battedBall&&!board.delivery) throw new Error('Add contact or a pitch before submitting.');
     if(!confirmed) throw new Error('Confirm the play and runner outcomes before submitting.');
-    if(hasPreContactActions()) throw new Error('Training starts at contact. Remove any pre-contact stages or pickoffs before publishing.');
+    const trainingIssues=trainingPlayIssues(board);if(trainingIssues.length)throw new Error(trainingIssues.join(' '));
     const issues=previewIssues();if(issues)throw new Error(issues);
     const situation=draftSituation();
     if(reviewIssues.length)throw new Error(reviewIssues.join(' '));
@@ -1098,7 +1132,7 @@
         value=await request(creating?'/api/situations':`/api/situations/${encodeURIComponent(situation.key)}`,{method:creating?'POST':'PUT',headers:{'Content-Type':'application/json',...(creating?{}:{'If-Match':String(situation.revision)})},body:JSON.stringify(situation)});
       }
       linkedSituation=clone(value.record);situationBaseline=clone(value.record);board.sourceSituation=clone(value.record);pendingSituation=false;cleanSnapshot=editorSnapshot();
-      history=emptyHistory();message=creating?'Situation published.':'Situation changes published.';
+      history=emptyHistory();message=creating?'Situation published.':'Situation changes published.';showPublishNotice(message);
     }
   }catch(e){message=e.message;}finally{busy=false;}}
   function openSituationAfterSubmission(){
@@ -1183,6 +1217,15 @@
 </script>
 
 <svelte:head><title>Coach Board — Diamond Defence</title></svelte:head>
+{#snippet editorNameField()}
+        <label>{trainingMode?'Situation name':'Board name'} <input disabled={busy} maxlength="120" bind:value={board.title} /></label>
+        {#if suggestedName&&suggestedName!==board.title}
+          <div class="name-suggestion">
+            <p>Suggested name — {suggestedName}</p>
+            <button disabled={busy} onclick={()=>board.title=suggestedName}>Use suggested name</button>
+          </div>
+        {/if}
+{/snippet}
 {#snippet fieldingControls()}
                 <label>Fielding method <select value={hitFielding(board.battedBall)} onchange={e=>changeHitField('fielding',e.currentTarget.value)}>
                   {#if board.battedBall.type!=='ground_ball'}<option value="caught">Caught in the air</option>{/if}
@@ -1190,20 +1233,26 @@
                 </select></label>
                 {#if board.battedBall.fielding===undefined}<button onclick={()=>changeHitField('fielding',hitFielding(board.battedBall))}>Confirm fielding method</button><p>This older play uses a default fielding method. Confirm it to clear the library review flag.</p>{/if}
                 <label>Ball fielder <select value={board.battedBall.fielder||''} onchange={e=>{edit();if(e.currentTarget.value)board.battedBall.fielder=e.currentTarget.value;else delete board.battedBall.fielder;}}><option value="">Nearest fielder</option>{#each POSITIONS as id}<option value={id}>{id}</option>{/each}</select></label>
+                {#if baselineWarnings.length||pickupSuggestion}
+                <details class="action-category fielding-suggestions"><summary>Fielding suggestions{baselineWarnings.length?` · ${baselineWarnings.length} to review`:''}</summary>
                 {#if baselineWarnings.length}<ul aria-label="Ground pickup and relay suggestions">{#each baselineWarnings as warning}<li>{warning}</li>{/each}</ul>{/if}
                 {#if pickupSuggestion}
                   <div class="pickup-suggestion">
                     <p><strong>{pickupSuggestion.assigned?'Assigned':'Suggested'} ground pickup: {pickupSuggestion.fielder}</strong></p>
                     <p>{pickupSuggestion.bounce?'Landing and a low forward bounce lead into the pickup point.':'The ground ball rolls into the pickup point.'} {pickupSuggestion.existing?'Existing fielder routes will be preserved.':'Adds an approach after ground travel settles.'}</p>
-                    <div class="button-row"><button aria-pressed={showPickupSuggestion} onclick={()=>showPickupSuggestion=!showPickupSuggestion}>{showPickupSuggestion?'Hide points':'Show landing / pickup'}</button><button onclick={previewPickupSuggestion}>Preview suggested pickup</button><button onclick={stop}>Stop preview</button><button onclick={applyPickupSuggestion}>Apply ground pickup suggestion</button></div>
+                    <div class="button-row"><button aria-pressed={showPickupSuggestion} onclick={()=>showPickupSuggestion=!showPickupSuggestion}>{showPickupSuggestion?'Hide points':'Show landing / pickup'}</button><button onclick={previewPickupSuggestion}>Preview suggested pickup</button><button onclick={stopPickupPreview}>Stop preview</button><button onclick={applyPickupSuggestion}>Apply ground pickup suggestion</button></div>
                   </div>
+                {/if}
+                </details>
                 {/if}
 {/snippet}
 {#snippet timingBaselineControls()}
+ <div class="playback-policy"><p>{board.playbackPolicy==='events-v1'?'Shared event playback: movements overlap; coach-selected outcomes guide automatic timing.':'This saved play retains its legacy step timing.'}</p>{#if board.playbackPolicy!=='events-v1'}<button onclick={()=>{edit();board.playbackPolicy='events-v1';message='Shared event playback enabled. Preview before saving; routes and outcomes are unchanged.';}}>Use shared event playback</button>{/if}</div>
+ {#if board.playbackPolicy==='events-v1'&&fieldingSummary?.timingAdjustments?.length}<details><summary>Automatic timing corrections</summary><p>Playback uses these corrections; your drawn routes and saved timing preferences stay unchanged.</p><ul>{#each fieldingSummary.timingAdjustments as adjustment}<li>{adjustment}</li>{/each}</ul></details>{/if}
  <details class="timing-review"><summary>Timing baseline · provisional</summary>
   <p>Normal teaching playback seconds, measured from contact. Keep #1 as a reference while reviewing #2 and a longer outfield play.</p>
   <label>Throw timing defaults <select value={board.timingProfile||'existing'} onchange={e=>{edit();if(e.currentTarget.value===TIMING_PROFILE)board.timingProfile=TIMING_PROFILE;else delete board.timingProfile;}}><option value="existing">Existing timing</option><option value={TIMING_PROFILE}>Distance suggestions v1 (provisional)</option></select></label>
-  <p>Authored throw overrides take priority.</p>
+  <p>{board.playbackPolicy==='events-v1'?'Authored timing is a starting preference. Automatic corrections can adjust it to demonstrate the selected outcomes.':'Authored throw overrides take priority.'}</p>
   <button onclick={applySharedBaselineDefaults}>Apply missing baseline defaults</button>
   {#if baselineWarnings.length}<ul aria-label="Animation baseline suggestions">{#each baselineWarnings as warning}<li>{warning}</li>{/each}</ul>{/if}
   <label>Timing viewpoint <select bind:value={reviewView}><option value="coach">Coach Board</option><option value="main">Play</option></select></label>
@@ -1223,16 +1272,16 @@
  </details>
 {/snippet}
 {#snippet runningControls()}
-      <label>Hit result <select value={board.running?.result||'single'} onchange={e=>changeRunningResult(e.currentTarget.value)}>{#each RUN_RESULTS as value}<option value={value}>{value.replaceAll('_',' ')}</option>{/each}</select></label>
+      {#if !board.delivery||board.battedBall}<label>Hit result <select value={board.running?.result||'single'} onchange={e=>changeRunningResult(e.currentTarget.value)}>{#each RUN_RESULTS as value}<option value={value}>{value.replaceAll('_',' ')}</option>{/each}</select></label>{/if}
       {#each ['batter','first','second','third'].filter(id=>board.runners[id]) as id}
-        <label>{id==='batter'?'Batter destination':`Runner on ${id} destination`} <select id={`advance-${id}`} disabled={hasCustomRunning(board,id)} value={runningDestination(board,id)} onchange={e=>changeRunningDestination(id,e.currentTarget.value)}>{#each (id==='batter'?['first','second','third','home','out']:id==='first'?['hold','second','third','home','out']:id==='second'?['hold','third','home','out']:['hold','home','out']) as destination}<option value={destination}>{destination}</option>{/each}</select></label>
-        {#if hasCustomRunning(board,id)}<p>{id}: Custom route</p><button onclick={()=>{edit();useAutomaticRunning(board,id);}}>Use automatic running for {id}</button>{/if}
+        <label>{id==='batter'?'Batter destination':`Runner on ${id} destination`} <select id={`advance-${id}`} disabled={hasCustomRunning(board,id)} value={runningDestination(board,id)} onchange={e=>changeRunningDestination(id,e.currentTarget.value)}>{#each (id==='batter'?(board.delivery&&!board.battedBall?['hold']:['first','second','third','home','out']):id==='first'?['hold','second','third','home','out']:id==='second'?['hold','third','home','out']:['hold','home','out']) as destination}<option value={destination}>{destination}</option>{/each}</select></label>
+        {#if hasCustomRunning(board,id)}<p>{id}: Custom route</p><button onclick={()=>askEdit({kind:'automaticRunning',actor:id},'Automatic running enabled.')}>Use automatic running for {id}</button>{/if}
       {/each}
 {/snippet}
 {#snippet outcomeAction()}
   <li class:action-open={outcomesOpen}>
-    <button aria-expanded={outcomesOpen} aria-label="Edit play outcomes" onclick={()=>outcomesOpen=!outcomesOpen}>
-      <strong>Play outcomes</strong>
+    <button aria-expanded={outcomesOpen} aria-label="Edit play outcomes" onclick={()=>toggleActionEditor('outcomes')}>
+      <span><strong>Play outcomes</strong><small>{Object.keys(board.runners).map(id=>`${id==='batter'?'Batter':`Runner ${id}`} → ${runningDestination(board,id)}`).join(' · ')}</small></span>
       <span class="action-edit">{outcomesOpen?'Done':'Edit'}</span>
     </button>
     {#if outcomesOpen}
@@ -1245,7 +1294,7 @@
 {#snippet recordedAction(action)}
   {#if action.kind==='hit'}
     <li class:action-open={ballEditor}>
-      <button aria-expanded={ballEditor} onclick={()=>{stop();ballEditor=!ballEditor;movementEditor=null;throwEditor=null;}} aria-label="Edit batted ball action"><span><strong>Batted ball</strong><small>{board.battedBall.type.replaceAll('_',' ')} · {(trainingMode?result:board.running?.result||'single').replaceAll('_',' ')}</small></span><span class="action-edit">{ballEditor?'Done':'Edit'}</span></button>
+      <button aria-expanded={ballEditor} onclick={()=>toggleActionEditor('ball')} aria-label="Edit batted ball action"><span><strong>Batted ball</strong><small>{board.battedBall.type.replaceAll('_',' ')} · {(trainingMode?result:board.running?.result||'single').replaceAll('_',' ')}</small></span><span class="action-edit">{ballEditor?'Done':'Edit'}</span></button>
       {#if ballEditor}
         <div class="board-controls inline-fields">
           {#if !stepBall}<label>Batted-ball type <select bind:value={ballType} onchange={e=>changeHitField('type',e.currentTarget.value)}>{#each BALL_TYPES as type}<option value={type}>{type.replaceAll('_',' ')}</option>{/each}</select></label>{/if}
@@ -1260,17 +1309,18 @@
     {@const segment=board.movements[action.id][action.index]}
     {@const expanded=movementEditor?.id===action.id&&movementEditor.index===action.index}
     <li class:action-open={expanded}>
-      <button aria-expanded={expanded} onclick={()=>openStepMovement(action.id,action.index)} aria-label={`${action.id} · Movement ${action.index+1}`}><span><strong>{action.id} · Movement {action.index+1}</strong><small>{cueLabel(action.cue)}{segment.durationMs===undefined?'':` · ${Number((segment.durationMs/(1000*TEACHING_PLAYBACK_RATE)).toFixed(1))} s`}</small></span><span class="action-edit">{expanded?'Done':'Edit'}</span></button>
+      <button aria-expanded={expanded} onclick={()=>openStepMovement(action.id,action.index)} aria-label={`${action.id} · Movement ${action.index+1}`}><span><strong>{action.id} · Movement {action.index+1}</strong><small>{cueLabel(action.cue)} · {segment.durationMs===undefined?'Automatic':'Custom duration'}</small></span><span class="action-edit">{expanded?'Done':'Edit'}</span></button>
       {#if expanded}
         <div class="board-controls inline-fields">
+              <label>Start movement <select aria-label="Start movement" value={conditionValue(segment,action.index)} onchange={e=>{edit();board.steps=[...steps];segment.stepId=stepId;segment.start=parseCondition(e.currentTarget.value);}}>
+                {#if isAuthoredStep(stepId)}<option value="step">At the start of this step</option>{/if}
+                {#each eventOptions(board,action.index) as option}<option value={option.value}>{option.label}</option>{/each}
+              </select></label>
+          <p class="duration-summary"><strong>{segment.durationMs===undefined?'Automatic duration':'Custom duration'}</strong>{resolvedMovementSeconds(action.id,action.index)!==null?` · ${resolvedMovementSeconds(action.id,action.index)} s in preview`:''}<small>Playback keeps the selected start cue and adjusts pace to show the chosen outcome.</small></p>
           <details class="action-category">
             <summary>Timing options</summary>
             <div class="board-controls">
-              <label>Start movement <select value={conditionValue(segment,action.index)} onchange={e=>{edit();board.steps=[...steps];segment.stepId=stepId;segment.start=parseCondition(e.currentTarget.value);}}>
-                {#if isAuthoredStep(stepId)}<option value="step">At the start of this step</option>{/if}
-                {#each eventOptions(board,action.index).filter(option=>!trainingMode||!['pre_pitch','pitch_started'].includes(option.value)) as option}<option value={option.value}>{option.label}</option>{/each}
-              </select></label>
-              <label>Movement timing <select value={segment.durationMs===undefined?'automatic':'custom'} onchange={e=>changeTiming(segment,e.currentTarget.value)}><option value="automatic">Automatic</option><option value="custom">Custom duration</option></select></label>
+              <label>Movement timing <select aria-label="Movement timing" value={segment.durationMs===undefined?'automatic':'custom'} onchange={e=>changeTiming(segment,e.currentTarget.value)}><option value="automatic">Automatic</option><option value="custom">Custom duration</option></select></label>
               {#if segment.durationMs!==undefined}<label>Duration at Normal speed (seconds) <input type="number" min="1" max="120" step="0.1" value={segment.durationMs/(1000*TEACHING_PLAYBACK_RATE)} onchange={e=>changeDuration(segment,e)} /></label>{/if}
             </div>
           </details>
@@ -1280,13 +1330,13 @@
             <button disabled={segment.path.length<3} onclick={()=>cleanMovement(segment,false)}>Smooth curve</button>
           </div>
           {#if trainingMode&&POSITIONS.includes(action.id)}
-            {@render targetToggle(action.id)}
-            {#if trainingDetails.targets[action.id].enabled!==false}
-              <details class="training-scoring-tools">
-                <summary>Player target</summary>
-                <div class="board-controls">{@render targetControls(action.id,stepId)}</div>
-              </details>
-            {/if}
+            <details class="training-scoring-tools">
+              <summary>Scoring settings</summary>
+              <div class="board-controls">
+                {@render targetToggle(action.id)}
+                {#if trainingDetails.targets[action.id].enabled!==false}{@render targetControls(action.id,stepId)}{/if}
+              </div>
+            </details>
   {/if}
           <button onclick={()=>deleteMovement(action.id,action.index)}>Delete Movement</button>
         </div>
@@ -1297,17 +1347,19 @@
     {@const key=leg.stage?'playSeq2':'playSeq'}
     {@const vertex=leg.index-(leg.stage?Math.max(0,board.playSeq.length-1):0)}
     <li class:action-open={throwEditor===leg.index}>
-      <button aria-expanded={throwEditor===leg.index} onclick={()=>{stop();throwEditor=throwEditor===leg.index?null:leg.index;ballEditor=false;movementEditor=null;}} aria-label={`${leg.from} → ${leg.to}`}><span><strong>{!canThrowAfterHit&&leg.from==='P'?'Pickoff':'Throw'}</strong><small>{leg.from} → {leg.to}</small></span><span class="action-edit">{throwEditor===leg.index?'Done':'Edit'}</span></button>
+      <button aria-expanded={throwEditor===leg.index} onclick={()=>toggleActionEditor('throw',leg.index)} aria-label={`${leg.from} → ${leg.to}`}><span><strong>{!canThrowAfterHit&&leg.from==='P'?'Pickoff':'Throw'}</strong><small>{leg.from} → {leg.to}</small></span><span class="action-edit">{throwEditor===leg.index?'Done':'Edit'}</span></button>
       {#if throwEditor===leg.index}
           {@const timing=timingFor(leg)}
           {@const compiled=fieldingSummary?.throws.find(item=>item.index===leg.index)}
         <div class="board-controls inline-fields">
-          <label>Thrower <select value={leg.from} onchange={e=>editThrow(leg,'from',e.currentTarget.value)}>{#each POSITIONS as id}<option value={id} disabled={id===leg.to||id===board[key][vertex-2]}>{id}</option>{/each}</select></label>
-          <label>Receiver <select value={leg.to} onchange={e=>editThrow(leg,'to',e.currentTarget.value)}>{#each POSITIONS as id}<option value={id} disabled={id===leg.from||id===board[key][vertex+1]}>{id}</option>{/each}</select></label>
-          <p>Timing at Normal teaching playback. {timing?'Authored override':board.timingProfile===TIMING_PROFILE?'Distance suggestion':'Existing default'}.</p>
+          <label>Thrower <select value={leg.from} onchange={e=>{editThrow(leg,'from',e.currentTarget.value);e.currentTarget.value=leg.from;}}>{#each POSITIONS as id}<option value={id} disabled={id===leg.to||id===board[key][vertex-2]}>{id}</option>{/each}</select></label>
+          <label>Receiver <select value={leg.to} onchange={e=>{editThrow(leg,'to',e.currentTarget.value);e.currentTarget.value=leg.to;}}>{#each POSITIONS as id}<option value={id} disabled={id===leg.from||id===board[key][vertex+1]}>{id}</option>{/each}</select></label>
+          <details class="action-category"><summary>Timing options</summary><div class="board-controls">
+          <p>Timing at Normal teaching playback. {timing?'Authored override':(board.playbackPolicy==='events-v1'||board.timingProfile===TIMING_PROFILE)?'Distance suggestion':'Existing default'}.</p>
           <label>Throw flight (seconds) <input type="number" min="0.2" max="20" step="0.05" value={(timing?.durationMs||compiled?.duration||220)/NORMAL_SECOND} onchange={e=>setThrowTiming(leg,'durationMs',e.currentTarget.value)} /></label>
           <label>Gather / transfer (seconds) <input type="number" min="0" max="8" step="0.05" value={(timing?.transferMs??defaultTransfer(leg))/NORMAL_SECOND} onchange={e=>setThrowTiming(leg,'transferMs',e.currentTarget.value)} /></label>
           {#if timing}<button onclick={()=>clearThrowTiming(leg)}>Use default throw timing</button>{/if}
+          </div></details>
           <button onclick={()=>deleteThrow(leg)}>Delete throw</button>
         </div>
       {/if}
@@ -1348,7 +1400,7 @@
 {/snippet}
 {#snippet outcomes()}
     <label>Play result <select value={result} onchange={e=>changePlayResult(e.currentTarget.value)}>{#each playResults as value}<option value={value}>{value.replaceAll('_',' ')}</option>{/each}</select></label>
-    <button aria-expanded={suggestionsOpen} onclick={()=>suggestionsOpen=!suggestionsOpen}>Review suggested outcomes</button>
+    {#if board.battedBall}<button aria-expanded={suggestionsOpen} onclick={()=>suggestionsOpen=!suggestionsOpen}>Review suggested outcomes</button>{/if}
     {#if suggestionsOpen&&outfieldPlan}
       <section class="outfield-suggestions" aria-label="Suggested outfield outcomes">
         <label>Teaching setup <select bind:value={suggestionKind}>
@@ -1369,11 +1421,11 @@
         {#if protectedSuggestionRoute('batter')||['first','second','third'].some(base=>board.runners[base]&&protectedSuggestionRoute(base)&&outfieldPlan.outcomes.playOutcome.result!==result)}<p>Keep the current result for custom routes, or switch those routes to automatic running before applying a different result.</p>{/if}
       </section>
     {/if}
-    <label>Batter result <select bind:value={batterResult} disabled={caughtInAir} onchange={()=>confirmed=false}>{#each (caughtInAir?['out']:['out','first','second','third','home']) as value}<option value={value}>{value}</option>{/each}</select></label>
+    <label>Batter result <select bind:value={batterResult} disabled={caughtInAir} onchange={()=>{confirmed=false;updateRunningOutcomes();}}>{#each (board.delivery&&!board.battedBall?['at_bat']:caughtInAir?['out']:['out','first','second','third','home']) as value}<option value={value}>{value==='at_bat'?'Remains at bat':value}</option>{/each}</select></label>
     {#if batterResult==='out'&&!caughtInAir}{@render outControls('batter','Batter')}{/if}
     <label>Outs recorded <select bind:value={outsRecorded} onchange={()=>confirmed=false}>{#each (caughtInAir?[1,2,3].slice(0,3-board.outs):[0,1,2,3]) as value}<option value={value}>{value}</option>{/each}</select></label>
     {#each ['first','second','third'].filter(base=>board.runners[base]) as base}
-      <label>Runner on {base}<select value={runnerResults[base]} onchange={e=>{runnerResults[base]=e.currentTarget.value;confirmed=false;if(caughtInAir)updateRunningOutcomes();}}>
+      <label>Runner on {base}<select value={runnerResults[base]} onchange={e=>{runnerResults[base]=e.currentTarget.value;confirmed=false;updateRunningOutcomes();}}>
         {#each ['hold',...['second','third'].slice(['first','second','third'].indexOf(base)),'home','out'] as value}<option {value}>{value}</option>{/each}
       </select></label>
       {#if runnerResults[base]==='out'}{@render outControls(base,`Runner on ${base}`)}{/if}
@@ -1395,15 +1447,44 @@
     <label><input type="checkbox" bind:checked={showMovementPaths} /> Show Movement Paths</label>
   </div>
 {/snippet}
+<section id="screenSizeGate" class="screen-size-gate" aria-labelledby="screenSizeGateTitle">
+  <div class="screen-size-gate-card">
+    <span class="eyebrow">Larger screen required</span>
+    <h1 id="screenSizeGateTitle">Open Diamond Defence on a tablet or computer</h1>
+    <p>Please use a tablet or computer in landscape mode so the field, player tokens, and coaching notes are easy to see and use.</p>
+    <p class="screen-size-gate-hint">Rotate a tablet to landscape, maximize the browser window, or continue on a larger device.</p>
+  </div>
+</section>
+<div class:editor-shell-active={hasEditor&&!presenting}>
+{#if hasEditor&&!presenting}
+  <div class="editor-app-header"><AppNavigation user={data.navigationUser} active={data.designScope||trainingMode?'design':'board'} onnavigate={navigateFromPresentation} onboard={()=>{if(!allowReplace())return;playback?.pause();leaving=true;window.location.assign('/?boardLibrary=1');}} /></div>
+{/if}
 <main hidden={!hasEditor} class="board-workspace" class:presentation={presenting} class:controls-collapsed={presenting&&!presentationControlsOpen}>
   {#if presenting}
     <div class="presentation-app-header"><AppNavigation user={data.navigationUser} onboard={()=>exitPresentation('library')} onnavigate={navigateFromPresentation}/></div>
-  {:else}
-  <header class="board-header"><div class="board-brand"><img src={brandLogo} alt="" /><div><h1>{trainingMode?'Training situation':'Coach Board'}</h1><p>Design and demonstrate the correct baseball play.</p></div></div><div class="presentation-navigation"><button id="browseLibrary" class="board-return" aria-label="Back to Library" onclick={browseLibrary}>Back to Library</button><a class="board-return" href="/" data-sveltekit-reload onclick={backToField}>Back to Play</a></div></header>
   {/if}
   <div class="board-layout" bind:this={layout}>
 
-  <div class="field-workspace" inert={busy}>
+  <div class="field-workspace" class:has-field-mode={!!fieldMode} inert={busy}>
+  {#if !presenting}
+  <header class="board-header">
+    <div class="board-identity"><h1>{linkedSituation?.displayCode?linkedSituation.displayCode+' · ':''}{board.title?.trim()||'New situation'}</h1><span>{data.designScope?`${data.designScope.name}${data.designScope.type==='global'?'':' Library'}`:trainingMode?'Situation Library':'Board Library'}</span></div>
+      <section class="board-controls board-save" aria-label="Board details">
+        {#if dirty||(!boardId&&!linkedSituation)||publishNotice}<p class="save-status" role="status">{dirty?'Unsaved changes':!boardId&&!linkedSituation?'New Board · Not saved':publishNotice}</p>{/if}
+        <div class="save-actions"><button id="browseLibrary" class="board-return" onclick={browseLibrary}>← Back to Library</button><button class="save-board" class:review-open={trainingMode && editorPanel==='review'} disabled={busy} onclick={()=>trainingMode?selectEditorPanel('review'):save()}>{linkedSituation?'Review changes':'Save Board'}</button>
+          <details class="board-more" bind:this={moreMenu}><summary aria-label="More actions">⋯</summary><div class="more-options">
+            <button onclick={()=>moreAction(exportBoard)}>Export Board</button>
+            {#if linkedSituation}<button onclick={()=>moreAction(boardCopy)}>Save Board Copy</button>{:else if data.canPublish&&editorPanel!=='review'}<button onclick={()=>moreAction(()=>selectEditorPanel('review'))}>Create Situation</button>{/if}
+            {#if boardId}<button onclick={()=>moreAction(deleteBoard)}>Delete Board</button>{/if}
+            {#if linkedSituation?.revision&&data.role==='admin'}<button onclick={()=>moreAction(archiveSituation)}>Archive Situation</button>{/if}
+          </div></details>
+        </div>
+      </section>
+  </header>
+  {/if}
+  {#if !presenting&&board.playbackPolicy==='events-v1'&&fieldingSummary?.timingWarnings?.length}
+    <div class="field-mode-banner" role="alert">{fieldingSummary.timingWarnings.join(' ')}</div>
+  {/if}
   {#if !presenting&&!savingSituation&&editorPanel==='timeline'}
   <section class="board-controls playback-controls" aria-label="Playback controls">
     <div class="preview-main"><button onclick={()=>running&&!stepPreview?playback.pause():playbackAction('play')}>{running&&!stepPreview?'Pause':'Preview'}</button><button onclick={()=>playbackAction('restart')}>Replay</button><button id="presentBoard" onclick={()=>enterPresentation()}>Present</button></div>
@@ -1413,15 +1494,12 @@
     <label>Speed <select bind:value={speed} onchange={()=>playback?.setSpeed(Number(speed))}>{#each [0.5,1,2] as value}<option value={value}>{value}×</option>{/each}</select></label>
     <details class="preview-options"><summary>Preview options</summary><div class="button-row"><button onclick={()=>{try{controls().step(-1);}catch(e){message=e.message;}}}>Previous Step</button><button onclick={()=>{try{controls().step(1);}catch(e){message=e.message;}}}>Next Step</button></div>{@render teachingTools()}</details>
   </section>
-  {#if editingStep}
-    <p class="field-instruction" style:visibility={frame?'hidden':undefined}>{stepBall
-      ? (board.battedBall||newHitResult?'Tap the field to place the batted ball.':'Choose a hit result in the sidebar.')
-      : selectingThrow
-        ? (stepThrowFrom?`Choose a receiver for ${stepThrowFrom}.`:'Choose the throwing fielder.')
-        : redraw?`Drag the ${redraw.id} chip to redraw its route.`:recordingMovement?'Drag a fielder or runner to record a move.':ballEditor?'Drag the ball to change its landing spot.':'Choose Add movement to record a route.'}</p>
+
   {/if}
+  {#if fieldMode&&!presenting}
+    <div class="field-mode-banner" role="status"><span>{fieldMode.text}</span><button onclick={cancelFieldMode}>{fieldMode.cancel}</button></div>
   {/if}
-  <div class="board-field" class:placing-point={stepBall} style:width={presenting?`${presentationWidth}px`:undefined} style:--corner-inset={`${presentationCorners.inset}px`} style:--corner-summary-width={`${presentationCorners.summaryWidth}px`} style:--corner-summary-height={`${presentationCorners.summaryHeight}px`} style:--corner-controls-width={`${presentationCorners.controlsWidth}px`} style:--corner-controls-height={`${presentationCorners.controlsHeight}px`} bind:this={field} role="group" aria-label="Baseball play field">
+  <div class="board-field" class:previewing={!!frame} class:placing-point={stepBall} style:width={presenting?`${presentationWidth}px`:undefined} style:--corner-inset={`${presentationCorners.inset}px`} style:--corner-summary-width={`${presentationCorners.summaryWidth}px`} style:--corner-summary-height={`${presentationCorners.summaryHeight}px`} style:--corner-controls-width={`${presentationCorners.controlsWidth}px`} style:--corner-controls-height={`${presentationCorners.controlsHeight}px`} bind:this={field} role="group" aria-label="Baseball play field">
     <img src={fieldImage} alt="Baseball field" draggable="false" />
   {#if presenting}
     <div class="presentation-field-toolbar">
@@ -1450,25 +1528,23 @@
       {@render presentationPlayback()}
 
     {/if}
-    <button class="field-surface" aria-label="Set batted-ball destination" tabindex={presenting||(!stepBall||(!board.battedBall&&!newHitResult))?-1:0} aria-disabled={presenting||(!stepBall||(!board.battedBall&&!newHitResult))} onclick={destination}></button>
+    <button class="field-surface" aria-label="Set batted-ball destination" tabindex={presenting||frame||(!stepBall||(!board.battedBall&&!newHitResult))?-1:0} aria-disabled={presenting||!!frame||(!stepBall||(!board.battedBall&&!newHitResult))} onclick={destination}></button>
     <svg class="board-throws" viewBox={`0 0 ${IMG_W} ${IMG_H}`} aria-hidden="true" bind:this={hitOverlay}></svg>
     <svg class="board-throws" viewBox={`0 0 ${IMG_W} ${IMG_H}`} aria-hidden="true">
       {#if movementPaths.length}{#each movementPaths as route (`${route.id}-${route.index}`)}<path class="board-movement-path" class:route-selected={movementEditor?.id===route.id&&movementEditor.index===route.index} data-position={route.id} d={route.path.map((p,i)=>`${i?'L':'M'} ${p.x},${p.y}`).join(' ')} fill="none" stroke="var(--field-movement-path)" stroke-width="8" stroke-dasharray="1 20" stroke-linecap="round" style="filter:drop-shadow(0 1px 2px #071722)" opacity="0.85" />{/each}{/if}
     </svg>
-    {#if trainingMode&&(movementEditor||recordingMovement&&drag||editorPanel==='review'&&scoringOpen)&&!frame&&!presenting}
+    {#if trainingMode&&(movementEditor||recordingMovement&&drag||editorPanel==='challenge'&&scoringOpen)&&!frame&&!presenting}
       {#each Object.entries(resolvedTargets).filter(([id,target])=>target.enabled!==false&&(id===movementEditor?.id||id===drag?.id||scoringOpen)) as [id,target]}
         <span class="ghost-target training-scoring-target" style:left={`${target.x/IMG_W*100}%`} style:top={`${target.y/IMG_H*100}%`} style:width={`${target.tol*2/IMG_W*100}%`} title={`${id} scoring target`}>{id}</span>
       {/each}
     {/if}
     {#each finalTargets as [id,p] (id)}<span class="ghost-target" style:left={`${p.x/IMG_W*100}%`} style:top={`${p.y/IMG_H*100}%`} style:width={`${metrics.defender}px`} style:height={`${metrics.defender}px`} style:font-size={`${metrics.defenderFont}px`} aria-label={`${id} final target`}>{id}</span>{/each}
-    {#each Object.entries(displayPositions) as [id,p] (id)}<button class:board-runner={!POSITIONS.includes(id)} class:movement-ready={(recordingMovement||redraw?.id===id)&&!presenting&&!frame} class={`board-token ${POSITIONS.includes(id)?'chip '+(['P','C'].includes(id)?'Battery':['LF','CF','RF'].includes(id)?'Outfield':'Infield'):'baseRunner'}`} class:chosen={!presenting&&(movementEditor?.id===id||selectingThrow&&stepThrowFrom===id)} class:relay-highlight={frame?.relayHighlights.has(id)||inspectedThrow?.from===id||inspectedThrow?.to===id} class:teaching-focus={focusPlayers.includes(id)} class:teaching-secondary={!!focusPlayers.length&&POSITIONS.includes(id)&&!focusPlayers.includes(id)} data-fielding-number={FIELDING_NUMBERS[id]} style:width={`${POSITIONS.includes(id)?metrics.defender:metrics.runner}px`} style:height={`${POSITIONS.includes(id)?metrics.defender:metrics.runner}px`} style:font-size={`${metrics.defenderFont}px`} style:left={`${p.x/IMG_W*100}%`} style:top={`${p.y/IMG_H*100}%`} aria-label={`${id} token`} tabindex={presenting?-1:0} aria-disabled={presenting} onpointerdown={e=>down(e,id)} onpointermove={move} onpointerup={up} onpointercancel={cancel} onclick={e=>tokenClick(e,id)}>{#if POSITIONS.includes(id)}{id}{#if frame?.relayOrder[id]}<span class="seq-badge" aria-hidden="true">{frame.relayOrder[id].join(', ')}</span>{/if}{:else}<span class="rlabel" style:font-size={`${metrics.runnerFont}px`}>{board.offenseNumbers[id]}</span>{/if}</button>{/each}
+    {#each Object.entries(displayPositions) as [id,p] (id)}<button class:active-redraw={!presenting&&!frame&&redraw?.id===id} class:board-runner={!POSITIONS.includes(id)} class:movement-ready={(recordingMovement||redraw?.id===id)&&!presenting&&!frame} class={`board-token ${POSITIONS.includes(id)?'chip '+(['P','C'].includes(id)?'Battery':['LF','CF','RF'].includes(id)?'Outfield':'Infield'):'baseRunner'}`} class:chosen={!presenting&&(movementEditor?.id===id||selectingThrow&&stepThrowFrom===id)} class:relay-highlight={frame?.relayHighlights.has(id)||inspectedThrow?.from===id||inspectedThrow?.to===id} class:teaching-focus={focusPlayers.includes(id)} class:teaching-secondary={!!focusPlayers.length&&POSITIONS.includes(id)&&!focusPlayers.includes(id)} data-fielding-number={FIELDING_NUMBERS[id]} style:width={`${POSITIONS.includes(id)?metrics.defender:metrics.runner}px`} style:height={`${POSITIONS.includes(id)?metrics.defender:metrics.runner}px`} style:font-size={`${metrics.defenderFont}px`} style:left={`${p.x/IMG_W*100}%`} style:top={`${p.y/IMG_H*100}%`} aria-label={`${id} token`} tabindex={presenting||frame?-1:0} aria-disabled={presenting||!!frame} onpointerdown={e=>down(e,id)} onpointermove={move} onpointerup={up} onpointercancel={cancel} onclick={e=>tokenClick(e,id)}>{#if POSITIONS.includes(id)}{id}{#if frame?.relayOrder[id]}<span class="seq-badge" aria-hidden="true">{frame.relayOrder[id].join(', ')}</span>{/if}{:else}<span class="rlabel" style:font-size={`${metrics.runnerFont}px`}>{board.offenseNumbers[id]}</span>{#if frame?.runnerOutcomes?.[id]}<span class="runner-outcome-badge" data-result={frame.runnerOutcomes[id]} role="img" aria-label={runnerOutcomeLabel(frame.runnerOutcomes[id])} title={runnerOutcomeLabel(frame.runnerOutcomes[id])}>{@html runnerOutcomeSvg(frame.runnerOutcomes[id])}</span>{/if}{/if}</button>{/each}
     {#if showPickupSuggestion&&pickupSuggestion&&!frame&&!presenting}
       <span class="pickup-preview" style:left={`${pickupSuggestion.landing.x/IMG_W*100}%`} style:top={`${pickupSuggestion.landing.y/IMG_H*100}%`}>Landing</span>
       <span class="pickup-preview" style:left={`${pickupSuggestion.pickup.x/IMG_W*100}%`} style:top={`${pickupSuggestion.pickup.y/IMG_H*100}%`}>{pickupSuggestion.fielder} pickup</span>
     {/if}
-    {#if !presenting&&frame?.fieldingLabel}
-      <span class="fielding-label">{frame.fieldingLabel}</span>
-    {:else if inspectedThrow}
+    {#if inspectedThrow&&!frame}
       <span class="fielding-label">{inspectedThrow.from} → {inspectedThrow.to}</span>
     {/if}
     {#if visibleBall}
@@ -1479,7 +1555,7 @@
           style:width={`${Math.max(28,metrics.ball)}px`} style:height={`${Math.max(28,metrics.ball)}px`}
           onpointerdown={startBallDrag} onpointermove={moveBallDrag} onpointerup={finishBallDrag}
           onpointercancel={cancelBallDrag} onlostpointercapture={cancelBallDrag}
-          onclick={()=>{stop();ballEditor=true;}}></button>
+          onclick={()=>{resetActionEditors();redrawArmed=false;ballEditor=true;}}></button>
       {/if}
       <span class="ball board-ball" class:is-thrown={!!frame?.ballThrow} class:has-stitches={metrics.ballStitches} style:left style:top style:scale={frame?.scale||1}
         style:width={`${metrics.ball}px`} style:height={`${metrics.ball}px`}
@@ -1487,59 +1563,113 @@
     {/if}
   </div>
   </div>
-    <aside inert={busy} hidden={presenting} class="card board-tools" aria-label="Coach Board tools" bind:this={tools} onfocusin={e=>textEditing(e,true)} onfocusout={e=>textEditing(e,false)}>
-      <section class="board-controls board-save" aria-label="Board details">
-        <label>{trainingMode?'Situation name':'Board name'} <input disabled={busy} maxlength="120" bind:value={board.title} /></label>
-        {#if suggestedName&&suggestedName!==board.title}
-          <div class="name-suggestion">
-            <p>Suggested name — {suggestedName}</p>
-            <button disabled={busy} onclick={()=>board.title=suggestedName}>Use suggested name</button>
-          </div>
-        {/if}
-        <p class="save-status">{linkedSituation?`Editing ${linkedSituation.displayCode||linkedSituation.key} · `:''}{!boardId&&!linkedSituation?'New Board · Not saved':dirty?'Unsaved changes':'Saved'}</p>
-        <div class="save-actions"><button class="save-board" class:review-open={trainingMode && editorPanel==='review'} disabled={busy} onclick={()=>trainingMode?selectEditorPanel('review'):save()}>{linkedSituation?'Review Situation Changes':'Save Board'}</button>
-          <details class="board-more" bind:this={moreMenu}><summary aria-label="More actions">More ⋯</summary><div class="more-options">
-            <button onclick={()=>moreAction(exportBoard)}>Export Board</button>
-            {#if linkedSituation}<button onclick={()=>moreAction(boardCopy)}>Save Board Copy</button>{:else if data.canPublish&&editorPanel!=='review'}<button onclick={()=>moreAction(()=>selectEditorPanel('review'))}>Create Situation</button>{/if}
-            {#if boardId}<button onclick={()=>moreAction(deleteBoard)}>Delete Board</button>{/if}
-            {#if linkedSituation?.revision&&data.role==='admin'}<button onclick={()=>moreAction(archiveSituation)}>Archive Situation</button>{/if}
-          </div></details>
-        </div>
-      </section>
-      <div class="editing-toolbar">
-        <h2>{editorPanels.find(panel=>panel.id===editorPanel)?.label}</h2>
-        <div class="edit-history" role="group" aria-label="Edit history"><button aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" disabled={busy||!!drag||history.index<=0&&(!historyText||history.entries[history.index]===editorSnapshot())} onclick={()=>undoEdit(-1)}>↶</button><button aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" disabled={busy||!!drag||history.index>=history.entries.length-1||historyText&&history.entries[history.index]!==editorSnapshot()} onclick={()=>undoEdit(1)}>↷</button></div></div>
-    <nav class="training-authoring-stages" aria-label="Editor tools">
-      {#each editorPanels as panel (panel.id)}
-          <button aria-current={editorPanel===panel.id?'page':undefined} onclick={()=>selectEditorPanel(panel.id)}>{panel.label}</button>
+    <aside inert={busy} hidden={presenting} class="card board-tools" aria-label="Coach Board tools" onfocusin={e=>textEditing(e,true)} onfocusout={e=>textEditing(e,false)}>
+
+      <div class="editor-sidebar-heading"><h2>{trainingMode?'Situation editor':'Board editor'}</h2>
+      </div>
+      <nav class="editor-guide-nav" aria-label="Editor stages">
+      {#each editorPanels as panel,index (panel.id)}
+        <button aria-current={editorPanel===panel.id?'step':undefined} onclick={()=>selectEditorPanel(panel.id)}><span class="guide-stage-number">{index+1}</span><span>{panel.label}</span></button>
       {/each}
-    </nav>
+      </nav>
+      <div class="editor-section-heading"><h3>{editorPanels.find(panel=>panel.id===editorPanel)?.label}</h3>
+        <div class="edit-history" role="group" aria-label="Edit history"><button aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" disabled={busy||!!drag||history.index<=0&&(!historyText||history.entries[history.index]===editorSnapshot())} onclick={()=>undoEdit(-1)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button aria-label="Redo" title="Redo (Cmd/Ctrl+Shift+Z)" disabled={busy||!!drag||history.index>=history.entries.length-1||historyText&&history.entries[history.index]!==editorSnapshot()} onclick={()=>undoEdit(1)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></div></div>
+  {#if editorPanel==='timeline'&&!timelineListOpen&&currentStep}
+    <section class="pinned-play-context" aria-label="Current play step">
+      <div class="step-switcher"><button class="editor-all-steps" onclick={showStepList}>← All steps</button><span>Step {selectedStepIndex+1} of {steps.length}</span></div>
+      <label class="step-picker">Play step <select aria-label="Play step" value={stepId} onchange={e=>selectStep(e.currentTarget.value)}>{#each steps as step}<option value={step.id}>{step.name}</option>{/each}</select></label>
+      <div class="selected-step-context"><h2>{currentStep.name}</h2><small>{timelineSummary(currentStep.id)}</small></div>
+      {#if activeActionTitle}<div class="active-action-context"><strong>Editing: {activeActionTitle}</strong><button onclick={()=>resetActionEditors()}>Done editing action</button></div>{/if}
+    </section>
+  {/if}
+  <div class="editor-panel-content" bind:this={tools}>
+  {#if editorPanel==='details'}<p class="workflow-hint">Name the {trainingMode?'situation':'Board'}, then set the starting positions and runners.</p>{:else if editorPanel==='setup'}<p class="workflow-hint">Set the starting picture before adding the play. Movement routes are edited in Build the play.</p>{/if}
+  {#if editorPanel==='timeline'&&timelineListOpen}
+  <section class="steps-sidebar" aria-label="Play steps">
+    <p class="workflow-hint">Choose a step to edit its ball, movements and throws. Actions can overlap across steps.</p>
+    {#if !steps.length}<div class="builder-empty-state"><strong>Start with the ball in play</strong><p>Create Contact, place the batted ball, then add movements and throws.</p><button onclick={()=>addStep(false,'Contact')}>Start with contact</button><button onclick={addPitch}>Start with a pitch (no contact)</button><small>Optional pre-pitch adjustments are available under Add Step.</small></div>{/if}
+    <ol>
+
+      {#each steps as step (step.id)}
+        <li><button data-hit-step={hitStep(board)===step.id?'true':undefined} aria-current={(frame?.activeStep||stepId)===step.id?'step':undefined} onclick={()=>selectStep(step.id)}><span>{step.name}</span><small>{timelineSummary(step.id)}</small></button></li>
+      {/each}
+    </ol>
+    <button class="add-step" disabled={steps.length>=MAX_STEPS} aria-expanded={addStepOpen}
+      aria-controls={addStepOpen?'add-step-choices':undefined} onclick={()=>addStepOpen=!addStepOpen}>+ Add Step</button>
+    {#if addStepOpen}
+      <div id="add-step-choices" class="step-choices" role="group" aria-label="Step presets">
+        <button onclick={()=>addStep()}>Blank step</button>
+        {#if canAddBeforePitch}<button onclick={()=>addStep(true)}>Before the pitch</button>{/if}
+      </div>
+    {/if}
+  </section>
+  {/if}
+
   {#if editorPanel==='details'&&trainingMode}
     <section class="board-controls mode-controls" aria-label="Situation details">
-      {#if board.battedBall}<SituationSummary record={draftSituation()} />{/if}
+      {@render editorNameField()}
       <label>Variant name <input bind:value={trainingDetails.audience.staffVariant} /></label>
       <label>Player context <textarea bind:value={trainingDetails.desc}></textarea></label>
       <label>Primary teaching category <select bind:value={trainingDetails.primaryCategory}>{#each TEACHING_CATEGORIES as category}<option value={category.id}>{category.label}</option>{/each}</select></label>
       <label>Difficulty <select bind:value={trainingDetails.difficulty}>{#each SITUATION_DIFFICULTIES as difficulty}<option value={difficulty.id}>{difficulty.label}</option>{/each}</select></label>
-      <details><summary>Related categories</summary>
+      <details class="categories-divisions">
+        <summary>Categories &amp; divisions<small>{(trainingDetails.relatedCategories||[]).filter(id=>id!==trainingDetails.primaryCategory).length} related categories · {trainingDetails.suggestedDivisions?.length?trainingDetails.suggestedDivisions.length+' divisions selected':'No divisions selected'}</small></summary>
+        <div class="categories-divisions-columns">
+        <fieldset><legend>Related categories</legend>
         {#each TEACHING_CATEGORIES.filter(category=>category.id!==trainingDetails.primaryCategory) as category}
           <label><input type="checkbox" checked={trainingDetails.relatedCategories?.includes(category.id)} onchange={event=>{
             const categories=trainingDetails.relatedCategories||[];
             trainingDetails.relatedCategories=event.currentTarget.checked?[...categories,category.id]:categories.filter(id=>id!==category.id);
           }} />{category.label}</label>
         {/each}
-      </details>
-      <details><summary>Suggested divisions</summary>
+        </fieldset>
+        <fieldset><legend>Suggested divisions</legend>
         {#each Array.from({length:10},(_,index)=>index+9) as age}
           <label><input type="checkbox" value={age} bind:group={trainingDetails.suggestedDivisions} />{age}U</label>
         {/each}
+        </fieldset>
+        </div>
       </details>
     </section>
   {:else if editorPanel==='details'}
-    <p>Private Board</p>
+    <section class="board-controls mode-controls" aria-label="Board details">{@render editorNameField()}<p>Private Board</p></section>
+  {:else if editorPanel==='challenge'&&trainingMode}
+    <section class="board-controls mode-controls" aria-label="Player challenge"><p>Select a defender on the field or choose a fielder below to review its target.</p>
+    <details class="training-scoring-tools">
+      <summary>Expected throws</summary>
+      <div class="board-controls">
+        <p>Expected throw order — {[board.playSeq,board.playSeq2].filter(sequence=>sequence.length).map(sequence=>sequence.join(' → ')).join(' · ')||'Positioning only'}</p>
+        {#if hasThrows}<button onclick={()=>{const step=throwStep(board,1);selectEditorPanel('timeline');selectStep(step);throwEditor=1;}}>Edit recorded throws</button>{/if}
+      <label>Relay template <select disabled={!board.battedBall||!canReplaceThrows} value="" onchange={event=>{
+        applyRelayTemplate(event.currentTarget.value);
+        event.currentTarget.value='';
+      }}>
+        <option value="">Choose a relay</option>
+        {#each relayTemplates as sequence}<option value={sequence.join(',')}>{sequence.join(' → ')}</option>{/each}
+      </select></label>
+      {#if !canReplaceThrows}<p>Change the movement timing linked to throws before replacing the sequence.</p>{/if}
+      {#if hasThrows}
+        <button disabled={!canReplaceThrows} onclick={()=>askEdit({kind:'replaceThrows',sequence:[],stepId:hitStep(board)},'Throw sequences cleared.')}>Clear throw sequences</button>
+        <p>{[board.playSeq,board.playSeq2].filter(sequence=>sequence.length).map(sequence=>sequence.join(' → ')).join(' · ')}</p>
+      {:else}<p>This situation currently scores positioning only.</p>{/if}
+      <label>Throw sequence note <textarea bind:value={trainingDetails.seqNote}></textarea></label>
+      {#if !board.battedBall&&!board.delivery}<p>Set contact or a pitch before adding throws.</p>{/if}
+      </div>
+    </details>
+    <details class="training-scoring-tools" bind:open={scoringOpen}>
+      <summary>Scoring targets</summary>
+      <div class="board-controls">
+        <label>Fielder <select bind:value={targetPosition}>{#each POSITIONS as id}<option value={id}>{id}</option>{/each}</select></label>
+        {@render targetToggle(targetPosition)}
+        {#if trainingDetails.targets[targetPosition].enabled!==false}{@render targetControls(targetPosition)}{/if}
+      </div>
+    </details>
+
+    </section>
   {:else if editorPanel==='review'&&trainingMode}
   <section class="conversion" id="situation-conversion" aria-label="Review Situation changes"><div class="conversion-heading"><h2>Review Situation Changes</h2><button onclick={()=>selectEditorPanel('timeline')}>Back to play timeline</button></div>
-    <p>Preview as player to test the opening hit, positioning checks and Watch Solution with this unpublished draft.</p>
+    <p>Preview as player to test the opening play, positioning checks and Watch Solution with this unpublished draft.</p>
+    {#if board.battedBall||board.delivery}<details class="library-card-preview"><summary>Library card preview</summary><SituationSummary record={draftSituation()} /></details>{/if}
     {@render timingBaselineControls()}
     {#if reviewIssues.length}<ul aria-label="Review issues">{#each reviewIssues as issue}<li>{issue}</li>{/each}</ul>{/if}
     {#if reviewWarnings.length}<details><summary>Coaching suggestions ({reviewWarnings.length})</summary><ul>{#each reviewWarnings as warning}<li>{warning}</li>{/each}</ul></details>{/if}
@@ -1557,36 +1687,7 @@
         {/each}</ul>
       </details>
     {/if}
-    <details class="training-scoring-tools">
-      <summary>Expected throws</summary>
-      <div class="board-controls">
-        <p>Expected throw order — {[board.playSeq,board.playSeq2].filter(sequence=>sequence.length).map(sequence=>sequence.join(' → ')).join(' · ')||'Positioning only'}</p>
-        {#if hasThrows}<button onclick={()=>{const step=throwStep(board,1);selectEditorPanel('timeline');selectStep(step);throwEditor=1;}}>Edit recorded throws</button>{/if}
-      <label>Relay template <select disabled={!board.battedBall||!canReplaceThrows} value="" onchange={event=>{
-        applyRelayTemplate(event.currentTarget.value);
-        event.currentTarget.value='';
-      }}>
-        <option value="">Choose a relay</option>
-        {#each relayTemplates as sequence}<option value={sequence.join(',')}>{sequence.join(' → ')}</option>{/each}
-      </select></label>
-      {#if !canReplaceThrows}<p>Change the movement timing linked to throws before replacing the sequence.</p>{/if}
-      {#if hasThrows}
-        <button disabled={!canReplaceThrows} onclick={()=>{edit();board.playSeq=[];board.playSeq2=[];delete board.throwSteps;resetActionEditors();}}>Clear throw sequences</button>
-        <p>{[board.playSeq,board.playSeq2].filter(sequence=>sequence.length).map(sequence=>sequence.join(' → ')).join(' · ')}</p>
-      {:else}<p>This situation currently scores positioning only.</p>{/if}
-      <label>Throw sequence note <textarea bind:value={trainingDetails.seqNote}></textarea></label>
-      {#if !board.battedBall}<p>Set the batted ball before adding throws.</p>{/if}
-      </div>
-    </details>
-    <details class="training-scoring-tools" bind:open={scoringOpen}>
-      <summary>Scoring targets</summary>
-      <div class="board-controls">
-        <label>Fielder <select bind:value={targetPosition}>{#each POSITIONS as id}<option value={id}>{id}</option>{/each}</select></label>
-        {@render targetToggle(targetPosition)}
-        {#if trainingDetails.targets[targetPosition].enabled!==false}{@render targetControls(targetPosition)}{/if}
-      </div>
-    </details>
-    <div class="button-row"><button onclick={openPlayerPreview}>Preview as player</button><button onclick={()=>playerPreview(false)}>Preview opening hit</button><button onclick={()=>playerPreview(true)}>Preview solution</button><button onclick={stop}>Stop preview</button></div>
+    <div class="button-row"><button onclick={openPlayerPreview}>Preview as player</button><button onclick={()=>playerPreview(false)}>{board.delivery&&!board.battedBall?'Preview pitch and runners':'Preview opening hit'}</button><button onclick={()=>playerPreview(true)}>Preview solution</button><button onclick={stop}>Stop preview</button></div>
     <div class="board-controls">
     <label><input type="checkbox" bind:checked={confirmed} /> I confirm these play and runner outcomes</label>{#if data.canPublish}<button class="publish-situation" disabled={busy || !confirmed} onclick={publish}>{data.designDraft?.intent === 'propose' ? 'Submit proposed update' : data.designDraft?.intent === 'variation' ? 'Publish variation' : 'Publish Situation'}</button>{:else}<a data-sveltekit-reload href="/workspace/design">Open Design</a>{/if}</div>
   </section>
@@ -1599,37 +1700,19 @@
     </section>
   {:else}
 
-  {#if editorPanel==='timeline'}
-  <section class="steps-sidebar" aria-label="Play steps">
-    <ol>
-      <li><button aria-current={frame?.activeStep?undefined:stepId===null?'step':undefined} onclick={()=>selectStep(null)}>Starting alignment</button></li>
-      {#each steps as step (step.id)}
-        <li><button data-hit-step={hitStep(board)===step.id?'true':undefined} aria-current={(frame?.activeStep||stepId)===step.id?'step':undefined} onclick={()=>selectStep(step.id)}>{step.name}</button></li>
-      {/each}
-    </ol>
-    <button class="add-step" disabled={steps.length>=MAX_STEPS} aria-expanded={addStepOpen}
-      aria-controls={addStepOpen?'add-step-choices':undefined} onclick={()=>addStepOpen=!addStepOpen}>+ Add Step</button>
-    {#if addStepOpen}
-      <div id="add-step-choices" class="step-choices" role="group" aria-label="Step presets">
-        <button onclick={()=>addStep()}>Blank step</button>
-        {#if !trainingMode&&canAddBeforePitch}<button onclick={()=>addStep(true)}>Before the pitch</button>{/if}
-      </div>
-    {/if}
-  </section>
-  {/if}
+  {#if editorPanel==='setup'||!timelineListOpen}
   <section class="board-controls mode-controls" aria-label="Selected step controls">
     {#if alignment}
       <p>Drag fielders to set their starting positions.</p>
-      <button onclick={()=>{edit();board.defenders=clone(newBoard().defenders);for(const id of POSITIONS)reconcileSegments(board,id);}}>Reset starting positions</button><label>Outs <select value={board.outs} onchange={e=>{edit();board.outs=Number(e.currentTarget.value);syncPlayOutcome();}}>{#each [0,1,2] as n}<option value={n}>{n}</option>{/each}</select></label>
+      <button onclick={()=>{if(Object.keys(board.movements).some(id=>POSITIONS.includes(id))&&!window.confirm('Reset defender starts and reconnect existing routes to the new alignment? Remaining curves are preserved.'))return;edit();board.defenders=clone(newBoard().defenders);for(const id of POSITIONS)reconcileSegments(board,id);message='Starting positions reset. Existing routes reconnected; preview before saving.';}}>Reset starting positions</button><label>Outs <select value={board.outs} onchange={e=>{edit();board.outs=Number(e.currentTarget.value);syncPlayOutcome();}}>{#each [0,1,2] as n}<option value={n}>{n}</option>{/each}</select></label>
       <fieldset class="starting-runners">
         <legend>Runners on base</legend>
-        {#each ['first','second','third'] as base}<label><input type="checkbox" checked={!!board.runners[base]} onchange={e=>runner(base,e.currentTarget.checked)} /> {base}</label>{/each}
+        {#each ['first','second','third'] as base}<label><input type="checkbox" checked={!!board.runners[base]} onchange={e=>{runner(base,e.currentTarget.checked);e.currentTarget.checked=!!board.runners[base];}} /> {base}</label>{/each}
       </fieldset>
     {:else if editingStep}
       {#key currentStep.id}
       <div class="step-heading">
         {#if renameDraft===null}
-          <h2>{currentStep.name}</h2>
           <button class="rename-step" bind:this={renameButton} onclick={beginRename}>Rename</button>
         {:else}
           <form class="step-rename-form" onsubmit={event=>{event.preventDefault();finishRename(true);}}>
@@ -1639,7 +1722,7 @@
               <select value={suggestedStepNames.includes(renameDraft)?renameDraft:''}
                 onchange={event=>{if(event.currentTarget.value)renameDraft=event.currentTarget.value;}}>
                 <option value="" disabled>Choose a suggestion</option>
-                {#each (trainingMode ? suggestedStepNames.filter(name=>!['Before the pitch','Pitch','Pickoff'].includes(name)) : suggestedStepNames) as name}<option value={name}>{name}</option>{/each}
+                {#each (trainingMode ? suggestedStepNames.filter(name=>name!=='Pickoff') : suggestedStepNames) as name}<option value={name}>{name}</option>{/each}
               </select>
             </label>
             <div class="button-row">
@@ -1653,18 +1736,21 @@
           <summary aria-label="Step options">⋯</summary>
           <div class="more-options">
             <button onclick={deleteStep}>Delete Step</button>
+            <label>Organize actions <select aria-label="Organize actions" bind:value={groupActionsBy}><option value="task">By task</option><option value="cue">By start cue</option></select></label>
           </div>
         </details>
         {/if}
       </div>
       {/key}
+      {#if board.delivery?.stepId===stepId}<section class="board-controls" aria-label="Pitch action"><strong>Pitch · batter remains at bat</strong><label>Pitch duration at Normal speed (seconds) <input type="number" min="1" max="20" step="0.2" value={board.delivery.durationMs/NORMAL_SECOND} onchange={e=>{edit();board.delivery.durationMs=Number(e.currentTarget.value)*NORMAL_SECOND;}} /></label><ul class="step-actions">{@render outcomeAction()}</ul></section>{/if}
       {#if recordingMovement}
         <button onclick={()=>recordingMovement=false}>Done moving</button>
       {/if}
       {#if !actionInProgress}
+      {#if !board.battedBall&&!board.delivery&&!beforePitchStep}<button onclick={addPitch}>Add no-contact pitch</button>{/if}
       <h3 class="step-section-label">Add to this step</h3>
       <div class="button-row">
-        {#if !trainingMode||canThrowAfterHit}<button onclick={beginMovement}>Add movement</button>{/if}
+        <button onclick={beginMovement}>Add movement</button>
         {#if !trainingMode&&!canThrowAfterHit&&runnersOnBase}<button onclick={()=>beginThrow(true)}>Add pickoff throw</button>{/if}
         {#if canAddHit}<button aria-pressed={stepBall} onclick={()=>{stop();stepBall=!stepBall;newHitResult='';selectingThrow=false;ballEditor=false;movementEditor=null;throwEditor=null;}}>Set batted ball</button>{/if}
         {#if canThrowAfterHit}<button aria-pressed={selectingThrow} onclick={()=>beginThrow()}>Add throw</button>{/if}
@@ -1693,6 +1779,14 @@
       {#if stepMovements.length||stepThrows.length||hitStep(board)===stepId}
       <h3 class="step-section-label">Recorded actions</h3>
       <div class="action-groups">
+        {#if groupActionsBy==='task'}
+          {#each taskSections as section (section.id)}
+            <details class="action-category task-section" open={section.id==='ball'||section.id==='throws'||section.actions.some(actionIsOpen)}>
+              <summary>{section.label}</summary>
+              <ul class="step-actions">{#each section.actions as action}{@render recordedAction(action)}{#if action.kind==='hit'}{@render outcomeAction()}{/if}{/each}</ul>
+            </details>
+          {/each}
+        {:else}
         {#each actionGroups as [cue,actions] (cue)}
           {@const hit=actions.find(action=>action.kind==='hit')}
           {@const defense=actions.filter(action=>action.kind==='move'&&POSITIONS.includes(action.id))}
@@ -1707,7 +1801,7 @@
               </ul>
             {/if}
             {#if defense.length}
-              <details class="action-category" open={defense.length<=3||defense.some(action=>action.id===movementEditor?.id&&action.index===movementEditor.index)}>
+              <details class="action-category" open={defense.some(action=>action.id===movementEditor?.id&&action.index===movementEditor.index)}>
                 <summary>Defense · {defense.length} {defense.length===1?'movement':'movements'}</summary>
                 <ul class="step-actions">
                   {#each defense as action (`${action.id}:${action.index}`)}{@render recordedAction(action)}{/each}
@@ -1724,20 +1818,66 @@
             {/if}
           </section>
         {/each}
+        {/if}
       </div>
+      {:else if !actionInProgress}
+        <p class="workflow-hint">This step has no actions yet. Choose an action above, then follow the instruction over the field.</p>
       {/if}
 
     {/if}
   </section>
 
   {/if}
+  {/if}
   <p role="status" class="board-message">{message}</p>
+  </div>
+      <footer class="editor-guide-footer">
+        {#if editorPanel==='timeline'&&!timelineListOpen}<button onclick={showStepList}>Back to steps</button>{:else}<button disabled={stageIndex<=0} onclick={()=>selectEditorPanel(editorPanels[stageIndex-1].id)}>Back</button>{/if}
+        {#if editorPanel==='timeline'&&!timelineListOpen&&selectedStepIndex<steps.length-1}<button class="guide-next" aria-label="Next play step" onclick={()=>selectStep(steps[selectedStepIndex+1].id)}>Next: {steps[selectedStepIndex+1].name}</button>{:else if stageIndex<editorPanels.length-1}<button class="guide-next" onclick={()=>selectEditorPanel(editorPanels[stageIndex+1].id)}>Next: {editorPanels[stageIndex+1].label}</button>{/if}
+      </footer>
     </aside>
   </div>
 
 </main>
+</div>
+{#if pendingEdit}
+<dialog class="edit-review" bind:this={editDialog} aria-labelledby="edit-review-title" oncancel={event=>{event.preventDefault();cancelEdit();}}>
+  <h2 id="edit-review-title">Review edit</h2>
+  <p>The draft stays unchanged until you apply this edit. You can undo the complete change afterward.</p>
+  {#if pendingEdit.operation.kind==='deleteStep'&&steps.length>1}
+    <label>Step actions <select bind:value={editMode}><option value="move">Move all actions to another step</option><option value="delete">Delete this step and its actions</option></select></label>
+    {#if editMode==='move'}<label>Destination step <select bind:value={editTarget}>{#each steps.filter(step=>step.id!==pendingEdit.operation.id) as step}<option value={step.id}>{step.name}</option>{/each}</select></label>{/if}
+  {/if}
+  {#if ['deleteThrow','deleteStep'].includes(pendingEdit.operation.kind)}
+    <label>Movements tied to deleted throws <select bind:value={editCue}><option value="step">Use their step start</option><option value="contact">Use contact</option><option value="ball_fielded">Use ball fielded</option></select></label>
+  {/if}
+  {#if editProposal?.error}<p role="alert">{editProposal.error}</p>{:else if editProposal?.plan}<ul>{#each editProposal.plan.effects as effect}<li>{effect}</li>{/each}</ul>{/if}
+  <div class="button-row"><button onclick={cancelEdit}>Cancel edit</button><button disabled={!editProposal?.plan} onclick={acceptEdit}>Apply edit</button></div>
+</dialog>
+{/if}
 {#if libraryOpen}<PlayLibrary stateKey={`${data.userId}:management`} onnewSituation={()=>{if(!allowReplace())return false;leaving=true;return true;}} onclose={closeLibrary} onaction={libraryAction} onimport={importBoard} />{/if}
 <style>
+ .edit-review{width:min(520px,calc(100vw - 48px));max-height:80vh;overflow:auto;padding:24px;border:1px solid var(--border-emphasis);border-radius:12px;background:var(--surface);color:var(--text-primary);}
+ .edit-review::backdrop{background:rgb(0 0 0 / 45%)}
+ .edit-review label{display:flex;flex-direction:column;gap:6px;margin:12px 0}.edit-review li{margin:8px 0}.edit-review .button-row{justify-content:flex-end;margin-top:20px}
+
+ .board-identity{display:flex;align-items:center;gap:12px;flex:1;min-width:0;flex-wrap:wrap;}
+ .board-identity span{font-size:12px;color:var(--text-secondary);}
+ .board-header .board-save{margin-left:auto;gap:12px;flex:none;}
+ .board-header .save-status{white-space:nowrap;}
+ .board-header .board-return{font-size:13px;min-height:36px;padding:6px 10px;background:var(--surface);}
+ .editor-shell-active .board-header{margin-bottom:12px;padding:0;background:transparent;box-shadow:none;flex-wrap:wrap;}
+ .editor-shell-active .board-header h1{font-size:18px;}
+ .editor-shell-active .board-field{border:0;border-radius:0;background:transparent;box-shadow:none;}
+ .categories-divisions{width:100%;}
+ .categories-divisions>summary{cursor:pointer;padding:10px 0;font-weight:650;}
+ .categories-divisions>summary small{display:block;font-size:12px;font-weight:400;color:var(--text-secondary);margin-top:4px;}
+ .categories-divisions-columns{display:grid;grid-template-columns:minmax(0,2fr) minmax(90px,1fr);gap:16px;padding:8px 0;}
+ .categories-divisions-columns fieldset{min-width:0;border:0;padding:0;margin:0;}
+ .categories-divisions-columns legend{font-weight:650;font-size:13px;margin-bottom:8px;}
+ .categories-divisions-columns label{display:flex;flex-wrap:nowrap;align-items:start;gap:6px;min-height:28px;font-size:13px;line-height:1.4;}
+ .categories-divisions-columns input{flex:none;margin-top:2px;}
+
  .pickup-suggestion{padding:10px;border:1px solid var(--border);border-radius:var(--radius-control);display:grid;gap:8px}
  .pickup-preview{position:absolute;transform:translate(-50%,-100%);z-index:12;background:var(--surface-raised);border:2px dashed var(--border-emphasis);padding:4px 6px;border-radius:6px;color:var(--text-primary);font-size:12px;pointer-events:none}
  .timing-review{min-width:0;overflow-x:auto}.timing-review table{width:100%;border-collapse:collapse;font-size:12px;margin:10px 0}.timing-review caption{text-align:left;font-weight:700}.timing-review th,.timing-review td{text-align:left;padding:6px;border-bottom:1px solid var(--border)}.timing-review small{display:block}.timing-review>p{margin:10px 0}
@@ -1755,22 +1895,35 @@
   .ghost-target{position:absolute;transform:translate(-50%,-50%);border:2px dashed var(--accent-primary);border-radius:50%;color:var(--baseball-line);background:rgba(7,23,34,.55);display:flex;align-items:center;justify-content:center;box-sizing:border-box;pointer-events:none;font-weight:700}
 
   .board-workspace{padding:16px;max-width:1800px;margin:auto}
+  .editor-shell-active{height:100dvh;display:flex;flex-direction:column;overflow:hidden;}
+  .editor-app-header{flex:none;position:sticky;top:0;z-index:50;}
+  .editor-shell-active .board-workspace{flex:1;min-height:0;width:100%;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;}
+  .editor-shell-active .board-header{flex:none;}
+  .editor-shell-active .board-layout{flex:1;min-height:0;overflow:hidden;align-items:stretch;}
+  .editor-shell-active .board-tools{position:relative;top:0;height:100%;max-height:100%;min-height:0;}
+  .editor-shell-active .field-workspace{position:relative;top:0;min-height:0;container-type:size;align-content:start;}
+  .editor-shell-active .board-field{max-width:min(100%,calc((100cqh - 126px)*1.50023));justify-self:center;}
+
   .board-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
   .board-brand{display:flex;align-items:center;gap:12px}
-  .board-brand img{width:48px;height:48px;object-fit:contain}
   .board-header h1{margin:0;font-size:22px}.board-header p{margin:4px 0;color:var(--text-secondary)}
   .board-return{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border:1px solid var(--border-emphasis);border-radius:var(--radius-control);background:var(--surface-raised);color:var(--text-primary);font-weight:700;text-decoration:none;white-space:nowrap;box-sizing:border-box}
   .board-return:hover{background:var(--surface-hover)}
-  .board-layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
-  .board-tools{grid-column:2;grid-row:1;position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto;padding:14px;display:grid;gap:14px;min-width:0}
+  .board-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,38vw,420px);gap:16px;align-items:start}
+  .board-tools{grid-column:2;grid-row:1;position:sticky;top:16px;height:calc(100dvh - 32px);max-height:calc(100dvh - 32px);box-sizing:border-box;overflow:hidden;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+  .editor-panel-content{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;display:grid;align-content:start;gap:14px;padding:2px 2px 8px}
   .board-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
   .board-controls label{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-  .board-save>label,.mode-controls>label:not(:has(input[type=checkbox])),.conversion label{width:100%;display:grid;gap:6px}
+  .mode-controls>label:not(:has(input[type=checkbox])),.conversion label{width:100%;display:grid;gap:6px}
   .board-controls input:not([type=checkbox]),.board-controls select{width:100%;min-width:0;min-height:44px;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border-emphasis);border-radius:var(--radius-control);background:var(--surface);color:var(--text-primary)}
   .board-controls button{min-height:44px}
   .save-actions>.save-board:not(.review-open),.preview-main>button:first-child,.conversion .publish-situation{background:var(--accent-primary);border-color:var(--accent-primary);color:var(--text-on-accent)}
   .conversion .publish-situation:hover:not(:disabled){background:var(--accent-primary-hover);border-color:var(--accent-primary-hover)}
-  .board-save{position:sticky;top:-14px;z-index:14;background:var(--surface);padding-block:8px}
+  .board-save{position:relative;z-index:14;background:var(--surface);padding:0;display:flex;flex-wrap:nowrap;justify-content:space-between;gap:10px}
+  .board-save .save-status{width:auto;flex:1;min-width:0}
+  .board-save .save-actions{width:auto;flex:0 0 auto}
+  .board-save .save-actions button,.board-more summary{min-height:36px;padding:6px 10px;font-size:13px}
+
   .name-suggestion{display:grid;justify-items:start;gap:4px;width:100%}
   .name-suggestion p{font-size:12px;color:var(--text-muted);margin:0;overflow-wrap:anywhere}
   .save-status{font-size:12px;color:var(--text-muted);width:100%;margin:0}.save-actions{display:flex;gap:8px;width:100%;align-items:stretch}.save-actions>.save-board{flex:1;min-width:0}
@@ -1793,14 +1946,10 @@
   .field-workspace .preview-main{width:auto;grid-template-columns:repeat(3,auto)}
   .field-workspace .playback-controls>label{width:auto}
   .field-workspace .preview-options{width:auto}
-  .field-workspace .preview-options[open]{width:100%}
   .editing-toolbar{gap:8px}
-  .editing-toolbar h2,.step-heading h2{font-size:16px;margin:0;overflow-wrap:anywhere}
-  .editing-toolbar .edit-history{margin-left:auto}
   .step-options[open]{z-index:2}
   .step-options .more-options{width:180px}
   .step-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%}
-  .step-heading h2{flex:1;min-width:0}
   .rename-step{flex:none}
   .step-rename-form{display:grid;gap:8px;width:100%;min-width:0}
   .step-rename-form label{display:grid}
@@ -1813,10 +1962,8 @@
   .steps-sidebar ol{display:grid;gap:4px;margin:0;padding-left:26px}
   .steps-sidebar li button{width:100%;text-align:left}
   .steps-sidebar button{min-height:40px}
-  .training-authoring-stages button[aria-current=page],
   .steps-sidebar button[aria-current=step]{border-color:var(--selection-border);background:var(--selection-background);color:var(--selection-text)}
   .runner-suggestions{width:100%}
-  .field-instruction{margin:0;padding:8px 12px;background:var(--surface);border-radius:var(--radius-control);color:var(--text-secondary)}
   .step-section-label{font-size:13px;margin:8px 0 0;width:100%;color:var(--text-secondary)}
   .step-actions>li{width:100%;min-width:0}
   .step-actions>li>button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left}
@@ -1845,6 +1992,7 @@
   .board-token{position:absolute;transform:translate(-50%,-50%) scale(var(--fielder-scale,1));padding:0;min-width:0;min-height:0;border-radius:50%;touch-action:none;z-index:6}
   .board-token.movement-ready{cursor:grab;outline:2px solid var(--accent-primary)}
   .board-token:hover:not(:disabled),.board-token:active:not(:disabled){transform:translate(-50%,-50%) scale(var(--fielder-scale,1))}
+  .board-field.previewing .board-token,.board-field.previewing .board-ball,.board-field.previewing .field-surface{cursor:default}.board-field.previewing .runner-outcome-badge{cursor:help}
   .board-field .board-token{pointer-events:auto}.board-field.placing-point .board-token{pointer-events:none}.board-runner{z-index:9}.chosen{outline:2px solid white}
   .fielding-label{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:11;padding:5px 10px;border-radius:var(--radius-control);background:var(--surface-raised);color:var(--text-primary);pointer-events:none}
   .board-ball{pointer-events:none;cursor:default}
@@ -1868,7 +2016,7 @@
   .presentation-mode-label{font-size:13px;color:var(--text-secondary)}
   .presentation-mode-label::before{content:'';display:inline-block;width:6px;height:6px;margin-right:8px;background:var(--success);border-radius:50%}
   .presentation-field-toolbar button{min-height:40px;padding:8px 12px;font-size:14px;border:1px solid var(--border-emphasis);border-radius:var(--radius-control);background:var(--surface);color:var(--text-primary);font-weight:650;white-space:normal}
-  .presentation .board-header{grid-column:1/-1;margin:0;border:0}.presentation .board-brand,.presentation .board-brand>div{min-width:0}.presentation .board-header h1{overflow-wrap:anywhere}.presentation .board-header h1{font-size:clamp(18px,2vw,28px)}.presentation .board-header p{font-size:12px}
+  .presentation .board-header{grid-column:1/-1;margin:0;border:0}.presentation .board-identity{min-width:0}.presentation .board-header h1{overflow-wrap:anywhere}.presentation .board-header h1{font-size:clamp(18px,2vw,28px)}.presentation .board-header p{font-size:12px}
   .presentation .board-layout{position:relative;grid-column:1;grid-row:2;min-width:0;height:100%;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden}
   .presentation .field-workspace{position:static;display:contents}
   .presentation .board-field{position:relative;top:auto;max-width:100%;max-height:100%;flex:none;border:0;border-radius:0;box-shadow:none}
@@ -1919,11 +2067,60 @@
   .presentation .focus-options{position:static;min-width:0;margin-top:6px;grid-template-columns:repeat(3,minmax(0,1fr))}
   .presentation .board-return{min-height:44px;font-size:16px;font-weight:700;white-space:normal}
 
-  @media(max-width:620px){.presentation .board-brand img{display:none}.presentation .board-header{gap:8px}.presentation .board-return{font-size:14px}.presentation{padding:0 8px 8px}.presentation-app-header{margin:0 -8px}}
-  @media(min-width:1100px){.board-layout{grid-template-columns:minmax(0,1fr) 380px}.board-field{max-width:calc((100dvh - 166px)*1.50023);justify-self:center}}
-  @media(max-width:899px){.board-layout{grid-template-columns:minmax(0,1fr)}.board-tools,.field-workspace{grid-column:1;max-height:none}.field-workspace{grid-row:1;position:relative;top:auto}.board-tools{position:relative;top:auto;grid-row:2}.board-save{position:static}.playback-controls{position:static}.board-workspace{padding:8px}.board-header p{font-size:12px}.board-header h1{font-size:20px}.board-brand img{width:36px;height:36px}}
+  @media(max-width:620px){.presentation .board-header{gap:8px}.presentation .board-return{font-size:14px}.presentation{padding:0 8px 8px}.presentation-app-header{margin:0 -8px}}
+  @media(min-width:1100px){.board-layout{grid-template-columns:minmax(0,1fr) clamp(420px,32vw,460px)}.board-field{max-width:calc((100dvh - 166px)*1.50023);justify-self:center}}
+  @media(max-width:899px){.board-layout{grid-template-columns:minmax(0,1fr)}.board-tools,.field-workspace{grid-column:1;max-height:none}.field-workspace{grid-row:1;position:relative;top:auto}.board-tools{position:relative;top:auto;grid-row:2;height:calc(100dvh - 32px);max-height:calc(100dvh - 32px)}.board-save{position:static}.playback-controls{position:static}.board-workspace{padding:8px}.board-header p{font-size:12px}.board-header h1{font-size:20px}}
   @media(max-width:700px){
     .presentation{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);overflow:hidden}
   }
 
+
+  /* One left workspace sidebar, with a stable field and no second inspector. */
+  .editor-shell-active .board-workspace{max-width:none;padding:0;}
+  .editor-shell-active .board-layout{grid-template-columns:340px minmax(0,1fr);gap:0;align-items:stretch;}
+  .editor-shell-active .board-tools{grid-column:1;grid-row:1;border:0;border-right:1px solid var(--border);border-radius:0;box-shadow:none;padding:18px 16px;gap:12px;}
+  .editor-shell-active .field-workspace{grid-column:2;grid-row:1;padding:18px 20px;box-sizing:border-box;gap:10px;}
+  .editor-shell-active .board-field{max-width:min(100%,calc((100cqh - 170px)*1.50023));}
+  .editor-sidebar-heading{display:grid;gap:12px;flex:none;}
+  .editor-sidebar-heading h2{font-size:18px;margin:0;}
+  .editor-guide-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;flex:none;}
+  .editor-guide-nav button{display:flex;gap:10px;align-items:center;text-align:left;border:0;border-left:3px solid transparent;background:transparent;color:var(--text-secondary);border-radius:4px;padding:8px 10px;min-height:36px;font-size:13px;}
+  .editor-guide-nav button[aria-current=step]{border-left-color:var(--selection-border);background:var(--selection-background);color:var(--selection-text);font-weight:700;}
+  .guide-stage-number{font-size:12px;min-width:16px;}
+  .editor-section-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding-top:10px;flex:none;}
+  .editor-section-heading h3{font-size:14px;margin:0;}
+  .editor-section-heading .edit-history button{width:30px;min-height:30px;display:inline-flex;align-items:center;justify-content:center;padding:5px;}
+  .editor-guide-footer{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding-top:12px;flex:none;}
+  .editor-guide-footer button{font-size:12px;min-height:36px;padding:6px 10px;}
+  .editor-guide-footer .guide-next{background:var(--accent-primary);color:var(--text-on-accent);border-color:var(--accent-primary);}
+  .editor-all-steps{justify-self:start;font-size:13px;}
+  .editor-panel-content>.steps-sidebar{max-height:none;overflow:visible;}
+  .editor-shell-active .board-header{align-items:flex-start;gap:12px;margin:0;}
+  .editor-shell-active .board-header .board-save{background:transparent;}
+  .editor-shell-active .board-header .board-identity{display:grid;gap:4px;}
+  @media(max-width:1100px){.editor-shell-active .board-layout{grid-template-columns:310px minmax(0,1fr);}.editor-shell-active .field-workspace{padding:14px;}}
+
+  .field-mode-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;background:var(--selection-background);border:1px solid var(--selection-border);border-radius:var(--radius-control);color:var(--text-primary);font-size:13px;}
+  .field-mode-banner button{min-height:36px;padding:6px 10px;white-space:nowrap;background:var(--surface);border-color:var(--border-emphasis);}
+  .editor-shell-active .has-field-mode .board-field{max-width:min(100%,calc((100cqh - 230px)*1.50023));}
+  .board-token.active-redraw{outline:3px solid var(--accent-primary);outline-offset:5px;box-shadow:0 0 0 8px var(--surface);z-index:8;}
+
+  .steps-sidebar li button{display:grid;gap:4px;}
+  .steps-sidebar li button small,.selected-step-context small{display:block;font-size:12px;font-weight:400;line-height:1.45;color:var(--text-secondary);overflow-wrap:anywhere;}
+  .selected-step-context{display:grid;gap:3px;}
+  .selected-step-context h2{font-size:15px;line-height:1.4;margin:0 0 4px;}
+  .pinned-play-context{flex:none;display:grid;gap:7px;padding-bottom:10px;border-bottom:1px solid var(--border);}
+  .step-switcher{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-secondary);}
+  .step-switcher button{min-height:32px;padding:5px 8px;font-size:12px;}
+  .step-picker{display:grid;gap:4px;font-size:12px;color:var(--text-secondary);}
+  .step-picker select{width:100%;min-width:0;min-height:34px;}
+  .active-action-context{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--selection-background);border-radius:4px;padding:7px;font-size:12px;}
+  .active-action-context button{min-height:32px;padding:4px 7px;font-size:12px;}
+  .workflow-hint,.builder-empty-state p,.duration-summary{font-size:13px;line-height:1.5;color:var(--text-secondary);margin:0;}
+  .builder-empty-state{display:grid;gap:9px;padding:12px;border:1px solid var(--border);border-radius:8px;}
+  .builder-empty-state small,.duration-summary small{display:block;font-size:12px;line-height:1.45;color:var(--text-secondary);}
+  .task-section{padding:9px 0;}
+  @media(max-width:1023px),(orientation:portrait){:global(body:has(#screenSizeGate) .shared-library-browser),:global(body:has(#screenSizeGate) .edit-review){display:none!important;}}
+  .field-mode-banner[role=alert]{background:#fff3df;border-color:#a45b0b;color:#623600;}
+  @media(max-height:700px){.pinned-play-context{gap:4px;}.pinned-play-context .selected-step-context small{display:none;}.editor-sidebar-heading h2{font-size:16px;}.editor-guide-nav button{padding:5px 7px;min-height:32px;}}
 </style>

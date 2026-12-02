@@ -207,7 +207,7 @@ test('S01 ground pickup follows its bounce and its shorter relay retains a trans
 
 
 test('runner display spacing keeps occupied-base chips legible without mutating routes',async()=>{
- const {positionRunnerChip,tokenMetrics}=await import('../src/lib/plays/token-presentation.js');
+ const {positionRunnerChip,positionDefenderChip,tokenMetrics}=await import('../src/lib/plays/token-presentation.js');
  const {BASES_NATIVE}=await import('../src/lib/plays/field.js');
  for(const width of [1000,1800]){
   const metrics=tokenMetrics(width,width*2133/3200);
@@ -215,7 +215,8 @@ test('runner display spacing keeps occupied-base chips legible without mutating 
    const point={...BASES_NATIVE[base]},positions={[id]:{...point}};
    const before=JSON.stringify({point,positions});
    const shown=positionRunnerChip(point,positions,metrics);
-   const separation=Math.hypot((shown.x-point.x)*metrics.width/3200,(shown.y-point.y)*metrics.height/2133);
+   const defender=positionDefenderChip(point,metrics);
+   const separation=Math.hypot((shown.x-defender.x)*metrics.width/3200,(shown.y-defender.y)*metrics.height/2133);
    expect(separation).toBeGreaterThanOrEqual((metrics.defender+metrics.runner)/2+5);
    expect(JSON.stringify({point,positions})).toBe(before);
    const midfield={x:1570,y:1240};expect(positionRunnerChip(midfield,positions,metrics)).toEqual(midfield);

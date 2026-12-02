@@ -1,3 +1,5 @@
+> Current shared-builder Phase 4 behavior is documented in [shared-builder-playback-contract.md](shared-builder-playback-contract.md). The milestones below are historical.
+
 # Shared play-animation contract — version 2
 
 This is the Phase 02 stability checkpoint for Phase 03. The contract lives in `src/lib/plays/{board,segments,animation,field,throws}.js`. It contains structured baseball data, pure compilation/snapshots, and a playback controller. Editor selection, DOM elements, database rows, and account state are not part of it.

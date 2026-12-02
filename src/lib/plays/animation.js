@@ -1,3 +1,5 @@
+import {runnerOutcomesAt,runnerOutcomeCues} from './runner-outcomes.js';
+import {reconcileOutcomeTiming} from './outcome-timing.js';
 export {solutionTeachingEnd} from './readiness.js';
 import {TEACHING_PLAYBACK_RATE,TIMING_PROFILE,suggestedThrowDuration,suggestedTransferDuration} from './timing.js';
 export {TEACHING_PLAYBACK_RATE} from './timing.js';
@@ -52,10 +54,11 @@ export function hitFlightDuration(type, coachBoard = false) {
 export function compilePlay(input, options={}) {
   const board=upgradeBoard(input),issues=validateBoard(board);
   if(issues.length)throw new Error(issues.join('\n'));
-  if(options.coachBoard)board.runners.batter ||= clone(BASES_NATIVE.home);
-  const ballDuration=hitFlightDuration(board.battedBall?.type,options.coachBoard||board.timingProfile===TIMING_PROFILE);
+  const modern=board.playbackPolicy==='events-v1';
+  if(options.coachBoard||modern)board.runners.batter ||= clone(BASES_NATIVE.home);
+  const ballDuration=hitFlightDuration(board.battedBall?.type,options.coachBoard||modern||board.timingProfile===TIMING_PROFILE);
   const nodes=new Map(),tracks=[],legs=throwLegs(board);
-  const coachBoard=!!options.coachBoard;
+  const coachBoard=!!options.coachBoard||modern;
   const hit=board.battedBall;
   const fielding=hit&&(coachBoard||options.showHitFlight&&hit.fielding==='ground')?hitFielding(hit):null;
   const groundPickupDelay=fielding==='ground'?(hit?.bounce?Math.max(150,hitBounceDuration(hit)+50):150):0;
@@ -64,18 +67,24 @@ export function compilePlay(input, options={}) {
   const hitOrder=order.get(hitStep(board));
   const movementOrder=(segment,index)=>order.get(movementStep(segment,index,authoredSteps || []));
   const legOrder=index=>order.get(throwStep(board,index,authoredSteps || []));
+  const pitchOrder=order.get(board.delivery?.stepId);
+  const hasDelivery=!!hit||modern&&!!board.delivery;
   const beforeContact=leg=>coachBoard&&legOrder(leg.index)!==undefined&&
-    (hitOrder===undefined?!board.battedBall:legOrder(leg.index)<hitOrder);
+    (hitOrder===undefined?(modern&&board.delivery?legOrder(leg.index)<(pitchOrder??0):!board.battedBall):legOrder(leg.index)<hitOrder);
+  if(modern&&hasDelivery){const earlyThrows=legs.filter(beforeContact);if(earlyThrows.length&&earlyThrows.at(-1).to!=='P')throw new Error('Return the ball to P before starting the delivery.');}
+  if(modern&&!hit&&board.delivery&&legs.find(leg=>!beforeContact(leg))?.from!=='C'&&legs.some(leg=>!beforeContact(leg)))throw new Error('The catcher receives the pitch; the next throw must start with C.');
   const firstHitThrow=legs.find(leg=>!beforeContact(leg));
   const startKey=id=>`step_start:${id}`;
   const endKey=id=>`step_end:${id}`;
   const early=coachBoard?Object.entries(board.movements).flatMap(([id,segments])=>segments.flatMap((segment,i)=>movementPhase(segments,i)==='pre_pitch'?[`movement:${id}:${i}`]:[])):[];
   for(const [index,step] of (authoredSteps || []).entries()){
-    nodes.set(startKey(step.id),{duration:0,deps:isAuthoredStep(step.id)&&index?authoredSteps.slice(0,index).map(previous=>endKey(previous.id)):[]});
+    const anchor=step.timing==='pre_pitch'||step.id==='pre_pitch'||(hitOrder!==undefined?index<hitOrder:pitchOrder!==undefined&&index<pitchOrder)?'pre_pitch':!hit&&board.delivery?(index===pitchOrder?'pitch_started':'pitch_received'):'contact';
+    nodes.set(startKey(step.id),{duration:0,deps:modern?[anchor]:isAuthoredStep(step.id)&&index?authoredSteps.slice(0,index).map(previous=>endKey(previous.id)):[]});
     nodes.set(endKey(step.id),{duration:0,deps:[startKey(step.id)]});
   }
-  if(coachBoard){nodes.set('pre_pitch',{duration:0,deps:[]});nodes.set('pitch_started',{duration:0,deps:[...early,...(board.battedBall?legs.filter(beforeContact).map(leg=>`throw_received:${leg.index}`):[])]});}
-  nodes.set('contact',{duration:coachBoard&&board.battedBall?500:0,deps:coachBoard?['pitch_started',...(hitOrder>0&&isAuthoredStep(authoredSteps[hitOrder].id)?[startKey(authoredSteps[hitOrder].id)]:[])]:[]});
+  if(coachBoard){nodes.set('pre_pitch',{duration:0,deps:[]});nodes.set('pitch_started',{duration:0,deps:[...early,...(hasDelivery?legs.filter(beforeContact).map(leg=>`throw_received:${leg.index}`):[])]});}
+  if(modern)nodes.set('pitch_received',{duration:hasDelivery?(board.delivery?.durationMs??500):0,deps:['pitch_started']});
+  nodes.set('contact',{duration:modern?0:coachBoard&&board.battedBall?500:0,deps:modern?['pitch_received']:coachBoard?['pitch_started',...(hitOrder>0&&isAuthoredStep(authoredSteps[hitOrder].id)?[startKey(authoredSteps[hitOrder].id)]:[])]:[]});
   if(fielding){
     nodes.set('ball_flight',{duration:ballDuration,deps:['contact']});
     nodes.set('pickup_ready',{duration:groundPickupDelay,deps:['ball_flight']});
@@ -90,9 +99,9 @@ export function compilePlay(input, options={}) {
     const previous=i?`movement:${id}:${i-1}`:null;
     const stepIndex=movementOrder(segment,i),step=authoredSteps?.[stepIndex];
     const trigger=start.event==='step'
-      ? (coachBoard&&hitOrder!==undefined&&stepIndex<hitOrder?'pre_pitch':'contact')
+      ? (modern&&step?null:coachBoard&&hitOrder!==undefined&&stepIndex<hitOrder?'pre_pitch':'contact')
       : (!coachBoard&&['pre_pitch','pitch_started'].includes(start.event)?'contact':eventKey(start));
-    const deps=[...(previous?[previous]:[]),...(start.event==='previous_movement'?[]:[trigger]),...(step&&isAuthoredStep(step.id)&&!['pre_pitch','pitch_started'].includes(start.event)?[startKey(step.id)]:[])];
+    const deps=[...(previous?[previous]:[]),...(start.event==='previous_movement'||!trigger?[]:[trigger]),...(step&&(modern||isAuthoredStep(step.id))&&!['pre_pitch','pitch_started'].includes(start.event)?[startKey(step.id)]:[])];
     const geometry=measurePath(segment.path);
     const duration=movementDuration(segment,coachBoard||board.timingProfile===TIMING_PROFILE);
     if(step)nodes.get(endKey(step.id)).deps.push(key);
@@ -102,7 +111,7 @@ export function compilePlay(input, options={}) {
   if(fielding){
     const hit=board.battedBall.destination;
     const eligible=tracks.filter(track=>POSITIONS.includes(track.id)&&(['pre_pitch','pitch_started','contact'].includes(movementPhase(board.movements[track.id],track.index)) ||
-      track.condition.event==='step' && (hitOrder===undefined || movementOrder(board.movements[track.id][track.index],track.index)<=hitOrder)));
+      track.condition.event==='step' && (modern || hitOrder===undefined || movementOrder(board.movements[track.id][track.index],track.index)<=hitOrder)));
     const distance=position=>Math.hypot(position.x-hit.x,position.y-hit.y);
     const nearby=track=>distance(track.path.at(-1))<=100;
     const assigned=board.battedBall.fielder;
@@ -160,7 +169,7 @@ export function compilePlay(input, options={}) {
     const stepIndex=legOrder(leg.index),step=authoredSteps?.[stepIndex];
     const deps=leg.index>1?[`throw_received:${leg.index-1}`]:[];
     if(!beforeContact(leg)&&(!coachBoard||leg.index===firstHitThrow?.index))deps.push('ball_fielded');
-    if(step&&isAuthoredStep(step.id))deps.push(startKey(step.id));
+    if(step&&(modern||isAuthoredStep(step.id)))deps.push(startKey(step.id));
     for(const id of new Set([leg.from,leg.to])) (board.movements[id]||[]).forEach((segment,i)=>{
       const actionOrder=movementOrder(segment,i);
       const later=actionOrder!==undefined && stepIndex!==undefined && actionOrder>stepIndex;
@@ -168,8 +177,9 @@ export function compilePlay(input, options={}) {
     });
     // Pair-specific timings survive sequence edits without applying to a different throw.
     const timing=board.throwTimings?.find(timing=>timing.from===leg.from&&timing.to===leg.to);
-    const automatic=board.timingProfile===TIMING_PROFILE;
-    nodes.set(`throw_started:${leg.index}`,{duration:timing?.transferMs??(automatic?suggestedTransferDuration(leg===firstHitThrow&&fielding==='ground'):0),deps});
+    const automatic=modern||board.timingProfile===TIMING_PROFILE;
+    const boundary=modern&&leg.stage&&legs[leg.index-2]?.stage!==leg.stage&&legs[leg.index-2]?.to!==leg.from;
+    nodes.set(`throw_started:${leg.index}`,{duration:(timing?.transferMs??(automatic?suggestedTransferDuration(leg===firstHitThrow&&fielding==='ground'):0))+(boundary?400:0),deps});
     nodes.set(`throw_received:${leg.index}`,{duration:timing?.durationMs??(automatic?release=>distanceFlight(leg,release):(coachBoard?350:700)),deps:[`throw_started:${leg.index}`]});
     if(step)nodes.get(endKey(step.id)).deps.push(`throw_received:${leg.index}`);
   }
@@ -210,6 +220,7 @@ export function compilePlay(input, options={}) {
     const node=nodes.get(key);if(!node)throw new Error(`Unavailable animation event: ${key}.`);
     resolving.add(key);const start=Math.max(0,...node.deps.map(resolve));
     const end=Math.max(start+(typeof node.duration==='function'?node.duration(start):node.duration),node.finishAfter?resolve(node.finishAfter):0);
+    node.resolvedStart=start;node.resolvedEnd=end;
     begins.set(key,start);ends.set(key,end);resolving.delete(key);return end;
   }
   for(const key of nodes.keys())resolve(key);
@@ -217,7 +228,7 @@ export function compilePlay(input, options={}) {
     track.start=begins.get(track.key);
     track.duration=ends.get(track.key)-track.start;
   }
-  const fieldingTime=ends.get('ball_fielded');
+  let fieldingTime=ends.get('ball_fielded');
   const catchTime=ends.get('contact')+ballDuration;
   const lateCatch=fielding==='caught'&&fieldingTime>catchTime;
   if(lateCatch)fieldingWarning=[fieldingWarning,`${fielder} reaches the spot after the ball lands. Start the route earlier or shorten its duration for a catch.`].filter(Boolean).join(' ');
@@ -231,21 +242,22 @@ export function compilePlay(input, options={}) {
       positionsAt(catchTime)[fielder].y-board.battedBall.destination.y)<=100;
   // Resolve early movement first, then transition automatic runners at contact.
   // Generated routes are playback-only; never overwrite the coach's authored data.
-  if(coachBoard&&board.battedBall){
-    const contact=ends.get('contact'),atContact=positionsAt(contact);
-    for(const id of RUNNERS.filter(id=>board.runners[id]&&!hasCustomRunning(board,id))){
+  if(coachBoard&&(board.battedBall||modern&&board.delivery)){
+    const contact=ends.get(board.battedBall?'contact':'pitch_started'),atContact=positionsAt(contact);
+    for(const id of RUNNERS.filter(id=>board.runners[id]&&(board.battedBall?!hasCustomRunning(board,id):id!=='batter'&&!board.movements[id]?.length))){
       for(const track of tracks.filter(track=>track.id===id&&track.start+track.duration>contact)){
         track.path=track.start>=contact?[clone(atContact[id]),clone(atContact[id])]:traveledPath(track,contact);track.geometry=measurePath(track.path);
         if(track.start>=contact)track.start=contact;
         track.duration=Math.max(0,contact-track.start);ends.set(track.key,contact);
+        if(modern)nodes.get(track.key).duration=track.duration;
       }
       const runningStart=board.running?.taggedUp?.[id]?Math.max(contact,fieldingTime):contact;
       const destination=runningDestination(board,id);
-      const path=automaticRoute(id,atContact[id],destination);
+      const path=modern&&destination==='out'?[atContact[id],clone(BASES_NATIVE[id==='batter'?'first':{first:'second',second:'third',third:'home'}[id]])]:automaticRoute(id,atContact[id],destination);
       if(path.length<2)continue;
       const geometry=measurePath(path),key=`automatic:${id}`;
       let duration=Math.max(500,geometry.total*1.5);
-      if(board.running?.result==='double'&&destination!=='out'){
+      if(!modern&&board.running?.result==='double'&&destination!=='out'){
         const bag=path.at(-1);
         const arrival=legs.filter(leg=>!beforeContact(leg)).map(leg=>{
           const time=ends.get(`throw_received:${leg.index}`);
@@ -255,25 +267,43 @@ export function compilePlay(input, options={}) {
         // Leave a visible lead at the bag without changing the authored throw.
         duration=Math.min(duration,Math.min(...arrival)-contact-75);
       }
-      tracks.push({key,id,index:(board.movements[id]||[]).length,path,geometry,duration,start:runningStart,condition:{event:runningStart>contact?'ball_fielded':'contact'},automatic:true});
+      tracks.push({key,id,index:(board.movements[id]||[]).length,path,geometry,duration,start:runningStart,condition:{event:!board.battedBall?'pitch_started':runningStart>contact?'ball_fielded':'contact'},automatic:true});
       ends.set(key,runningStart+duration);
+      if(modern)nodes.set(key,{duration,deps:[!board.battedBall?'pitch_started':runningStart>contact?'ball_fielded':'contact']});
     }
+  }
+  let timingAdjustments=[],timingWarnings=[];
+  if(modern){
+    const resolveAll=()=>{
+      ends.clear();begins.clear();resolving.clear();for(const key of nodes.keys())resolve(key);
+      for(const track of tracks){track.start=begins.get(track.key);track.duration=ends.get(track.key)-track.start;}
+    };
+    resolveAll();
+    const result=reconcileOutcomeTiming({board,tracks,legs,nodes,resolveAll,positionsAt,beforeContact});
+    timingAdjustments=result.adjustments;timingWarnings=result.warnings;fieldingTime=ends.get('ball_fielded');
   }
   const throws=legs.map(leg=>{
     const start=ends.get(`throw_started:${leg.index}`),end=ends.get(`throw_received:${leg.index}`);
-    return {...leg,beforeContact:beforeContact(leg),fromId:leg.from,toId:leg.to,
+    return {...leg,...(modern?{sequenceBoundary:!!(leg.stage&&legs[leg.index-2]?.stage!==leg.stage&&legs[leg.index-2]?.to!==leg.from)}:{}),beforeContact:beforeContact(leg),fromId:leg.from,toId:leg.to,
       from:positionsAt(start)[leg.from],to:positionsAt(end)[leg.to],start,duration:end-start};
   });
   const duration=Math.max(0,...ends.values());
   const rank={contact:0,ball_fielded:1,movement_complete:2,throw_received:3,throw_started:4,play_complete:5};
-  const events=[{id:'initial',type:'initial',time:0},...Array.from(nodes.keys()).filter(key=>!key.startsWith('movement:')&&key!=='ball_flight'&&key!=='pickup_ready'&&!key.startsWith('step_')).map(key=>({id:key,type:key.split(':')[0],throwIndex:Number(key.split(':')[1])||undefined,time:ends.get(key)})),...tracks.map(track=>({id:`${track.key}:complete`,type:'movement_complete',actor:track.id,segmentIndex:track.index,time:track.start+track.duration})),{id:'play_complete',type:'play_complete',time:duration}];
+  let events=[{id:'initial',type:'initial',time:0},...Array.from(nodes.keys()).filter(key=>!key.startsWith('movement:')&&key!=='ball_flight'&&key!=='pickup_ready'&&!key.startsWith('step_')).map(key=>({id:key,type:key.split(':')[0],throwIndex:Number(key.split(':')[1])||undefined,time:ends.get(key)})),...tracks.map(track=>({id:`${track.key}:complete`,type:'movement_complete',actor:track.id,segmentIndex:track.index,time:track.start+track.duration})),{id:'play_complete',type:'play_complete',time:duration}];
+  if(modern)events.push(...throws.filter(leg=>leg.sequenceBoundary).map(leg=>({id:`sequence_started:${leg.stage+1}`,type:'sequence_started',time:leg.start})));
+  if(modern&&!hit)events=events.filter(event=>!['contact','ball_fielded'].includes(event.type));
+  if(modern&&!hasDelivery)events=events.filter(event=>!['pitch_started','pitch_received'].includes(event.type));
   events.sort((a,b)=>a.time-b.time||(rank[a.type]??-1)-(rank[b.type]??-1));
   const contactTime=ends.get('contact'),pitchStart=coachBoard?ends.get('pitch_started'):0;
   const pitchFrom=coachBoard?positionsAt(pitchStart).P:null;
-  const authoredTimeline=authoredSteps?.map(step=>({
-    ...step,start:begins.get(startKey(step.id)),end:ends.get(endKey(step.id))
-  }));
-  return {version:2,authoredTimeline,board,tracks,throws,ballDuration,fieldingTime,fielding,lateCatch,caught,fielder,fieldingWarning,contactTime,pitchStart,pitchFrom,coachBoard,showHitFlight:coachBoard||options.showHitFlight,duration,events,steps:authoredTimeline?.length?[...new Set([0,...authoredTimeline.map(step=>step.end).sort((a,b)=>a-b),duration])]:[...new Set(events.map(event=>event.time))]};
+  const authoredTimeline=authoredSteps?.map(step=>{
+    const members=tracks.filter(t=>t.automatic?hitStep(board)===step.id:movementStep(board.movements[t.id]?.[t.index]||{},t.index,authoredSteps)===step.id);
+    const stepThrows=throws.filter(t=>throwStep(board,t.index,authoredSteps)===step.id);
+    const starts=[...members.map(t=>t.start),...stepThrows.map(t=>t.start),...(hitStep(board)===step.id?[contactTime]:[])];
+    return {...step,start:modern&&starts.length?Math.min(...starts):begins.get(startKey(step.id)),end:Math.max(ends.get(endKey(step.id)),...members.map(t=>t.start+t.duration))};
+  });
+  const play={version:2,modern,hasDelivery,pitchReceivedTime:ends.get('pitch_received'),timingAdjustments,timingWarnings,authoredTimeline,board,tracks,throws,ballDuration,fieldingTime,fielding,lateCatch,caught,fielder,fieldingWarning,contactTime,pitchStart,pitchFrom,coachBoard,showHitFlight:coachBoard||options.showHitFlight,duration,events,steps:authoredTimeline?.length?[...new Set([0,...authoredTimeline.map(step=>step.end).sort((a,b)=>a-b),duration])]:[...new Set(events.map(event=>event.time))]};
+  play.runnerOutcomeCues=runnerOutcomeCues(play);return play;
 }
 // Project height on screen while keeping field coordinates and gameplay targets intact.
 function hitPoint(hit, progress, caught) {
@@ -341,6 +371,7 @@ export function frameAt(play,time) {
   const hit=play.board.battedBall;
   const hitTime=Math.max(0,time-(play.contactTime||0));
   let ball=hit?pointOnPath([hit.start,hit.destination],play.ballDuration?hitTime/play.ballDuration:1):null;
+  if(play.modern&&!hit){ball=play.hasDelivery?(time<play.pitchStart?positions.P:time<play.pitchReceivedTime?pointOnPath([play.pitchFrom,positions.C],(time-play.pitchStart)/(play.pitchReceivedTime-play.pitchStart)):positions.C):positions.P;}
   if(play.coachBoard&&hit&&time<play.contactTime){ball=time<play.pitchStart?null:pointOnPath([play.pitchFrom,hit.start],(time-play.pitchStart)/(play.contactTime-play.pitchStart));}
   let hitTrail=[], ballShadow=null, scale=1;
   const grounded=play.fielding==='ground', caught=play.caught;
@@ -350,8 +381,10 @@ export function frameAt(play,time) {
   }else if(caught&&ball&&time>=play.fieldingTime){
     ball={x:hit.destination.x,y:hit.destination.y-18};
   }
-  const fieldingLabel=play.fielding&&time>=play.fieldingTime&&time<=play.fieldingTime+400
-    ? `${caught?'Caught':'Fielded'}${play.fielder?` by ${play.fielder}`:''}`
+  if(play.modern&&!play.openingOnly&&hit&&time>=play.fieldingTime&&play.fielder)ball=positions[play.fielder];
+  const firstRelease=play.throws.find(leg=>!leg.beforeContact)?.start??Infinity;
+  const fieldingLabel=!play.openingOnly&&!play.positioningOnly&&play.fielding&&time>=play.fieldingTime&&time<=play.fieldingTime+400&&time<firstRelease
+    ? (caught?'Caught':'Fielded')
     : '';
   const relayOrder={};
   const relayHighlights=new Set();
@@ -376,8 +409,9 @@ export function frameAt(play,time) {
       ball=time>=receivedAt?positions[leg.toId]:pointOnPath([leg.from,leg.to],eased);
     }
   }
-  const activeStep=play.authoredTimeline?.find(step=>time>=step.start&&time<step.end)?.id || play.authoredTimeline?.findLast(step=>time>=step.start)?.id;
-  return {time,activeStep,positions,ball,ballShadow,hitTrail,fieldingLabel,ballThrow,scale:ballThrow?1:scale,relayOrder,relayHighlights,events:play.events.filter(event=>event.time<=time)};
+  const activeThrow=play.modern&&play.throws.find(leg=>time>=leg.start&&time<leg.start+leg.duration);
+  const activeStep=activeThrow?throwStep(play.board,activeThrow.index,play.authoredTimeline):play.modern?play.authoredTimeline?.filter(step=>time>=step.start&&time<step.end).sort((a,b)=>b.start-a.start)[0]?.id||play.authoredTimeline?.findLast(step=>time>=step.start)?.id:play.authoredTimeline?.find(step=>time>=step.start&&time<step.end)?.id||play.authoredTimeline?.findLast(step=>time>=step.start)?.id;
+  return {time,runnerOutcomes:runnerOutcomesAt(play,time),spacingProgress:0,activeStep,positions,ball,ballShadow,hitTrail,fieldingLabel,fieldingActor:fieldingLabel?play.fielder:null,...(play.modern?{sequenceLabel:play.throws.some(leg=>leg.sequenceBoundary&&time>=leg.start&&time<leg.start+400)?'Sequence 2':''}:{}),ballThrow,scale:ballThrow?1:scale,relayOrder,relayHighlights,events:play.events.filter(event=>event.time<=time)};
 }
 // Teaching views use a shared quarter-speed clock; authored event times stay unchanged.
 
@@ -385,19 +419,49 @@ export function createPlayback(play,onFrame,onState=()=>{},options={}) {
   const rate=Number.isFinite(options.rate)&&options.rate>0?options.rate:1;
   const start=options.startTime??0;
   const end=options.endTime??play.duration;
-  let time=start,running=false,raf=null,previous=0,speed=1;
+  let time=start,running=false,raf=null,previous=0,speed=1,spacingProgress=0,settledAt=null;
+  const settle=!!options.finalSpacing&&!play.openingOnly&&!play.positioningOnly&&end>=play.duration;
   const clock=options.now||(()=>performance.now());
   const request=options.requestFrame||(fn=>requestAnimationFrame(fn));
   const cancel=options.cancelFrame||(id=>cancelAnimationFrame(id));
-  const render=()=>onFrame(frameAt(play,time));
+  const render=()=>onFrame({...frameAt(play,time),spacingProgress});
   function pause(){running=false;if(raf!==null)cancel(raf);raf=null;onState(false);}
   function finish(){pause();options.onComplete?.();}
-  function tick(now){if(!running)return;time=Math.min(end,time+Math.max(0,now-previous)*speed*rate);previous=now;render();if(time<end)raf=request(tick);else finish();}
+  function tick(now){if(!running)return;
+    if(settledAt!==null){const elapsed=now-settledAt;const t=Math.max(0,Math.min(1,(elapsed-250)/200));spacingProgress=t*t*(3-2*t);render();if(t<1)raf=request(tick);else finish();return;}
+    time=Math.min(end,time+Math.max(0,now-previous)*speed*rate);previous=now;render();if(time<end)raf=request(tick);else if(settle){settledAt=now;raf=request(tick);}else finish();}
   return {
-    play(){if(running)return;if(time>=end)time=start;if(options.reducedMotion){time=end;render();finish();return;}running=true;previous=clock();render();onState(true);raf=request(tick);},
-    pause,restart(){pause();time=start;render();},
-    seek(value){pause();time=Math.max(start,Math.min(end,value));render();},
+    play(){if(running)return;if(time>=end){time=start;spacingProgress=0;settledAt=null;}if(options.reducedMotion){time=end;spacingProgress=settle?1:0;render();finish();return;}running=true;previous=clock();render();onState(true);raf=request(tick);},
+    pause,restart(){pause();time=start;spacingProgress=0;settledAt=null;render();},
+    seek(value){pause();time=Math.max(start,Math.min(end,value));settledAt=null;spacingProgress=settle&&time===end?1:0;render();},
     step(direction){const candidates=play.steps.filter(t=>direction>0?t>time:t<time);this.seek(direction>0?(candidates[0]??end):(candidates.at(-1)??start));},
     setSpeed(value){if(Number.isFinite(value)&&value>0)speed=value;},dispose:pause,
   };
+}
+
+// Explicit partial teaching views preserve timing from a compiled full play instead of recompiling a different play.
+export function positioningPlayback(play){
+ if(!play.modern)return play;
+ const steps=playSteps(play.board);
+ const limits={};
+ for(const [actor,segments] of Object.entries(play.board.movements)){
+  const at=segments.findIndex((segment,index)=>['throw_started','throw_received'].includes(startCondition(segment,index).event));
+  limits[actor]=at<0?segments.length:at;
+ }
+ const tracks=play.tracks.filter(t=>t.automatic||t.index<(limits[t.id]||0));
+ const duration=Math.max(play.fieldingTime,...tracks.map(t=>t.start+t.duration));
+ const keys=new Set(tracks.map(t=>t.key));
+ const events=play.events.filter(e=>e.time<=duration&&!['throw_started','throw_received','sequence_started','play_complete'].includes(e.type)&&(!e.actor||keys.has(`movement:${e.actor}:${e.segmentIndex}`)));
+ events.push({id:'play_complete',type:'play_complete',time:duration});
+ return {...play,positioningOnly:true,tracks,throws:[],duration,events,authoredTimeline:undefined,steps:[...new Set([0,play.contactTime,play.fieldingTime,duration])],board:{...play.board,playSeq:[],playSeq2:[],throwSteps:undefined}};
+}
+export function openingPlayback(play){
+ if(!play.board.battedBall&&play.board.delivery){
+   const tracks=play.tracks.filter(track=>!POSITIONS.includes(track.id));
+   const duration=Math.max(play.pitchReceivedTime,...tracks.map(track=>track.start+track.duration))+400;
+   return {...play,openingOnly:true,tracks,throws:[],duration,authoredTimeline:undefined,events:play.events.filter(e=>!['ball_fielded','contact','throw_started','throw_received'].includes(e.type)&&e.time<=duration),steps:[0,play.pitchStart,play.pitchReceivedTime,duration],board:{...play.board,playSeq:[],playSeq2:[],throwSteps:undefined}};
+ }
+
+ const fieldingTime=play.ballDuration+(play.fielding==='ground'?hitBounceDuration(play.board.battedBall):0),duration=fieldingTime+400;
+ return {...play,openingOnly:true,tracks:[],throws:[],contactTime:0,pitchStart:0,pitchReceivedTime:0,hasDelivery:false,fieldingTime,duration,authoredTimeline:undefined,board:{...play.board,playSeq:[],playSeq2:[],throwSteps:undefined},events:[{id:'initial',type:'initial',time:0},{id:'contact',type:'contact',time:0},{id:'ball_fielded',type:'ball_fielded',time:fieldingTime},{id:'play_complete',type:'play_complete',time:duration}],steps:[0,fieldingTime,duration]};
 }

@@ -1,0 +1,10 @@
+import {test,expect} from '@playwright/test';
+import {stealBoard} from '../scripts/fixtures/expanded-training.mjs';import {exportBoardFile} from '../src/lib/plays/board-transfer.js';import {compilePlay,frameAt} from '../src/lib/plays/animation.js';
+for(const present of [false,true])test(`${present?'presentation':'builder'} keeps exact route positions until final spacing and resets on Replay`,async({page,baseURL})=>{
+ await page.request.post('/api/auth/login',{headers:{Origin:new URL(baseURL).origin},data:{role:'admin',password:'password'}});const b=stealBoard(),p=compilePlay(b);await page.goto('/coach-board');const dialog=page.getByRole('dialog');await dialog.getByLabel('Import Board JSON file',{exact:true}).setInputFiles({name:'spacing.board.json',mimeType:'application/json',buffer:Buffer.from(exportBoardFile(b))});await expect(dialog).toHaveCount(0);await page.clock.install();
+ if(present){await page.getByRole('button',{name:'Present',exact:true}).click();await page.getByRole('button',{name:'Play presentation',exact:true}).click();}else await page.getByRole('button',{name:'Preview',exact:true}).click();
+ const ss=page.getByRole('button',{name:'SS token',exact:true});const center=async()=>{const box=await ss.boundingBox();return{x:box.x+box.width/2,y:box.y+box.height/2};};const field=await page.locator('.board-field').boundingBox();const native=point=>({x:field.x+point.x/3200*field.width,y:field.y+point.y/2133*field.height});
+ await page.clock.runFor(p.duration/.25+100);const raw=native(frameAt(p,p.duration).positions.SS),held=await center();expect(Math.abs(held.x-raw.x)).toBeLessThan(2);expect(Math.abs(held.y-raw.y)).toBeLessThan(2);
+ await page.clock.runFor(600);const spaced=await center();expect(spaced.y).toBeLessThan(held.y-5);expect(Math.abs(spaced.x-held.x)).toBeLessThan(2);
+ await page.getByRole('button',{name:present?'Replay presentation':'Replay',exact:true}).click();const reset=await center(),start=native(frameAt(p,0).positions.SS);expect(Math.abs(reset.x-start.x)).toBeLessThan(2);expect(Math.abs(reset.y-start.y)).toBeLessThan(2);
+});

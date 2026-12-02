@@ -270,21 +270,11 @@
   .ball{
     position:absolute;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;
     box-sizing:border-box;overflow:hidden;
-    border:1px solid #a95760;
-    background:radial-gradient(circle at 34% 28%,#fffefb 16%,#f7f2e9 63%,#d9d1c6 100%);
-    box-shadow:0 1px 3px rgb(0 0 0 / 30%);
+    border:0;
+    background:transparent url('/baseball.svg') center / contain no-repeat;
+    filter:drop-shadow(0 1px 1px rgb(0 0 0 / 25%));
     z-index:10; /* Above fielders and runners */
     pointer-events:auto;cursor:grab;
-  }
-  .ball::before,.ball::after{
-    content:"";position:absolute;top:-16%;width:115%;height:132%;
-    box-sizing:border-box;border-radius:50%;border:1px solid #b63243;
-    pointer-events:none;
-  }
-  .ball::before{right:66%}
-  .ball::after{left:66%}
-  .ball.has-stitches::before,.ball.has-stitches::after{
-    outline:1px dashed #a9273a;
   }
   .ball.locked{pointer-events:none;cursor:default;opacity:.95}
 
@@ -4317,3 +4307,9 @@ main#appWorkspace:has(#coachCard:not(.hidden)):has(:is(#coachResultsWorkspace,#p
 #appWorkspace #coachCard :is([data-coach-view="reviews"],[data-coach-view="assignments"]) { display: none; }
 
 body.design-workspace-open #appWorkspace { display: none; }
+
+/* Authored runner result: shared Lucide badge, outside the player number. */
+.runner-outcome-badge{position:absolute;top:-10px;right:-8px;width:18px;height:18px;display:grid;place-items:center;border:2px solid #fff;border-radius:50%;box-sizing:border-box;box-shadow:0 1px 3px #07172266;color:#fff;z-index:15;pointer-events:auto;cursor:help;line-height:1;transform:none}
+.runner-outcome-badge[data-result=safe]{background:#147a46}
+.runner-outcome-badge[data-result=out]{background:#b4232e}
+.runner-outcome-badge svg{display:block;width:13px;height:13px;pointer-events:none}

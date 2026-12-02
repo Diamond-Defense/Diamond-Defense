@@ -4674,7 +4674,7 @@
       if(snapshot.hit) setHitSaved(snapshot.key,snapshot.hit);
       setPlayerPreview(true,()=>{
         authoring.writeHandoff(sessionStorage,user.id,'training-review',preview.situation,preview.baseline,preview.rationale);
-        window.location.assign('/coach-board');
+        window.location.assign('/coach-board?edit=1');
       });
       setSituation(snapshot.key,snapshot);
       return;

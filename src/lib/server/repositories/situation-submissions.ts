@@ -272,7 +272,7 @@ export class SqliteSituationSubmissionRepository {
 
     const selectableFields = [
       'title', 'desc', 'audience', 'suggestedDivisions', 'ballLocation', 'category', 'difficulty', 'primaryCategory', 'relatedCategories', 'outs', 'runnersOn', 'starts', 'targets', 'hit',
-      'hitType', 'batterAdvance', 'playOutcome', 'runnerOutcomes', 'playSeq', 'playSeq2', 'seqNote', 'boardAnimation',
+      'playKind', 'hitType', 'batterAdvance', 'playOutcome', 'runnerOutcomes', 'playSeq', 'playSeq2', 'seqNote', 'boardAnimation',
     ];
     const acceptedFields = Array.from(new Set(acceptedFieldsInput))
       .filter((field) => selectableFields.includes(field));

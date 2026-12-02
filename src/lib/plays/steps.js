@@ -1,4 +1,4 @@
-import { conditionValue, reconcileSegments, throwLegs } from './segments.js';
+import { conditionValue, throwLegs } from './segments.js';
 
 // A legacy play can have 58 throw legs, with a start and receipt for each.
 export const MAX_STEPS = 150;
@@ -72,36 +72,13 @@ export function stepMovementIndex(segments, id, steps) {
   return next < 0 ? segments.length : next;
 }
 
-export function removeStep(board, id) {
-  const steps = playSteps(board);
-  const order = steps.findIndex(step => step.id === id);
-  const replacement = steps[order - 1] || steps[order + 1];
-  if (!replacement) {
-    board.steps = [];
-    board.movements = {};
-    board.battedBall = null;
-    board.playSeq = [];
-    board.playSeq2 = [];
-    delete board.throwSteps;
-    board.running = {result:'single',destinations:{}};
-    return;
-  }
-  // Carry the hit and throws forward when another editable step remains.
-  if (hitStep(board,steps) === id) board.battedBall.stepId = replacement.id;
-  {
-    const links = throwLegs(board).map(leg => throwStep(board,leg.index,steps) === id ? replacement.id : board.throwSteps?.[leg.index-1] || null);
-    if (links.some(Boolean)) board.throwSteps = links;
-  }
-  for (const [actor, segments] of Object.entries(board.movements)) {
-    const remaining = segments.filter((segment,index) => movementStep(segment,index,steps) !== id);
-    if (!remaining.length) delete board.movements[actor];
-    else {
-      board.movements[actor] = remaining;
-      if (remaining[0].start?.event === 'previous_movement') remaining[0].start = {event:'contact'};
-      reconcileSegments(board,actor);
-    }
-  }
-  board.steps = steps.filter(step => step.id !== id);
+// Legacy single-step clear. Multi-step edits must use planBoardEdit so actions are never relocated implicitly.
+export function removeStep(board,id){
+ const steps=playSteps(board);
+ if(!steps.some(step=>step.id===id))throw new Error('Step no longer exists.');
+ if(steps.length!==1)throw new Error('Review a multi-step deletion with planBoardEdit before applying it.');
+ board.steps=[];board.movements={};board.battedBall=null;board.playSeq=[];board.playSeq2=[];
+ delete board.throwSteps;board.running={result:'single',destinations:{}};
 }
 
 export function stepIssues(board) {
@@ -112,7 +89,7 @@ export function stepIssues(board) {
     new Set(steps.map(step => step.id)).size !== steps.length)) return ['Invalid play steps.'];
   const ids = new Set((steps || []).map(step => step.id));
   const invalid = id => id !== undefined && !ids.has(id);
-  if (invalid(board.battedBall?.stepId) ||
+  if (invalid(board.delivery?.stepId) || invalid(board.battedBall?.stepId) ||
     Object.values(board.movements || {}).some(segments => Array.isArray(segments) && segments.some(segment => invalid(segment?.stepId) || segment?.start?.event==='step' && !ids.has(segment.stepId)))) {
     return ['An action references an unavailable step.'];
   }

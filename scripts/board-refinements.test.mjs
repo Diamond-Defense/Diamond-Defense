@@ -58,19 +58,23 @@ test('board throws use quicker steady flight while normal app keeps existing thr
 
 test('Coach Board shows a catch at arrival and a late catch becomes a ground pickup',()=>{
  const b=fixture();
+ // An explicit gather provides a reception window before the first release.
+ b.throwTimings=[{from:'SS',to:'2B',transferMs:100,durationMs:300}];
  b.battedBall.type='pop_fly';
  b.movements.SS[0].durationMs=500;
  const play=compilePlay(b,{coachBoard:true});
  const mid=frameAt(play,play.contactTime+play.ballDuration/2);
  assert.ok(mid.ball.y<mid.ballShadow.y);
  assert.deepEqual(mid.hitTrail.at(-1),mid.ball);
- assert.equal(frameAt(play,play.fieldingTime).fieldingLabel,'Caught by SS');
+ assert.equal(frameAt(play,play.fieldingTime).fieldingLabel,'Caught');
+ assert.equal(frameAt(play,play.throws[0].start).fieldingLabel,'');
  assert.ok(play.throws[0].start>=play.fieldingTime);
 
  b.movements.SS[0].durationMs=5000;
  const late=compilePlay(b,{coachBoard:true});
  assert.match(late.fieldingWarning,/after the ball lands/);
  assert.deepEqual(frameAt(late,late.contactTime+late.ballDuration).ball,b.battedBall.destination);
- assert.equal(frameAt(late,late.fieldingTime).fieldingLabel,'Fielded by SS');
+ assert.equal(frameAt(late,late.fieldingTime).fieldingLabel,'Fielded');
+ assert.equal(frameAt(late,late.throws[0].start+late.throws[0].duration).fieldingLabel,'');
  assert.equal(frameAt(compilePlay(b),200).hitTrail.length,0);
 });

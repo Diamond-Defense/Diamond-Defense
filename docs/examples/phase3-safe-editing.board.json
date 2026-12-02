@@ -1,0 +1,192 @@
+{
+  "format": "diamond-defence-coach-board",
+  "version": 1,
+  "board": {
+    "version": 2,
+    "title": "Phase 3 \u2014 Safe editing practice (base-path example)",
+    "outs": 0,
+    "offenseNumbers": {
+      "batter": 37,
+      "first": 98,
+      "second": 84,
+      "third": 69
+    },
+    "defenders": {
+      "P": {
+        "x": 1570,
+        "y": 1240
+      },
+      "C": {
+        "x": 1578,
+        "y": 1833
+      },
+      "1B": {
+        "x": 2081,
+        "y": 1172
+      },
+      "2B": {
+        "x": 1934,
+        "y": 941
+      },
+      "SS": {
+        "x": 1202,
+        "y": 935
+      },
+      "3B": {
+        "x": 1047,
+        "y": 1170
+      },
+      "LF": {
+        "x": 750,
+        "y": 679
+      },
+      "CF": {
+        "x": 1570,
+        "y": 476
+      },
+      "RF": {
+        "x": 2385,
+        "y": 683
+      }
+    },
+    "runners": {
+      "batter": {
+        "x": 1577,
+        "y": 1734
+      },
+      "first": {
+        "x": 2170,
+        "y": 1304
+      }
+    },
+    "running": {
+      "result": "single",
+      "destinations": {
+        "first": "third"
+      }
+    },
+    "movements": {
+      "SS": [
+        {
+          "path": [
+            {
+              "x": 1202,
+              "y": 935
+            },
+            {
+              "x": 1250,
+              "y": 935
+            }
+          ],
+          "stepId": "step-cover",
+          "start": {
+            "event": "step"
+          }
+        }
+      ],
+      "C": [
+        {
+          "path": [
+            {
+              "x": 1578,
+              "y": 1833
+            },
+            {
+              "x": 1600,
+              "y": 1800
+            }
+          ],
+          "stepId": "step-relay",
+          "start": {
+            "event": "throw_received",
+            "throwIndex": 2
+          }
+        }
+      ],
+      "first": [
+        {
+          "path": [
+            {
+              "x": 2170,
+              "y": 1304
+            },
+            {
+              "x": 2100,
+              "y": 1250
+            }
+          ],
+          "stepId": "pre_pitch",
+          "start": {
+            "event": "pre_pitch"
+          }
+        },
+        {
+          "path": [
+            {
+              "x": 2100,
+              "y": 1250
+            },
+            {
+              "x": 1572,
+              "y": 854
+            },
+            {
+              "x": 962,
+              "y": 1305
+            }
+          ],
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ]
+    },
+    "battedBall": {
+      "type": "ground_ball",
+      "fielding": "ground",
+      "fielder": "SS",
+      "start": {
+        "x": 1577,
+        "y": 1734
+      },
+      "destination": {
+        "x": 1202,
+        "y": 935
+      },
+      "stepId": "contact"
+    },
+    "playSeq": [
+      "SS",
+      "2B",
+      "1B"
+    ],
+    "playSeq2": [],
+    "animation": {
+      "version": 2
+    },
+    "steps": [
+      {
+        "id": "pre_pitch",
+        "name": "Before the pitch"
+      },
+      {
+        "id": "contact",
+        "name": "Contact"
+      },
+      {
+        "id": "step-cover",
+        "name": "Cover"
+      },
+      {
+        "id": "step-relay",
+        "name": "Relay"
+      }
+    ],
+    "throwSteps": [
+      "step-relay",
+      "step-relay"
+    ],
+    "sourceSituation": null
+  }
+}

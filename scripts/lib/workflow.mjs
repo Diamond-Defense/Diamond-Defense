@@ -104,12 +104,13 @@ export async function seedIfEmpty(database, statePath) {
   return { seeded: false, counts };
 }
 
-export async function serveWorker({ port, statePath }) {
+export async function serveWorker({ port, statePath, configPath }) {
   console.log(`Diamond Defense is available at http://localhost:${port}`);
   console.log('Press Ctrl+C to stop the local server.');
   await runWrangler(
     [
       'dev',
+      ...(configPath ? ['--config', configPath] : []),
       '--ip',
       '127.0.0.1',
       '--port',

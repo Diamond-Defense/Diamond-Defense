@@ -1,0 +1,192 @@
+{
+  "format": "diamond-defence-coach-board",
+  "version": 1,
+  "board": {
+    "version": 2,
+    "title": "Timing 11 — Repeated throws and runner out",
+    "outs": 0,
+    "offenseNumbers": {
+      "batter": 10,
+      "first": 21,
+      "second": 32,
+      "third": 43
+    },
+    "defenders": {
+      "P": {
+        "x": 1570,
+        "y": 1240
+      },
+      "C": {
+        "x": 1578,
+        "y": 1833
+      },
+      "1B": {
+        "x": 2081,
+        "y": 1172
+      },
+      "2B": {
+        "x": 1934,
+        "y": 941
+      },
+      "SS": {
+        "x": 1202,
+        "y": 935
+      },
+      "3B": {
+        "x": 1047,
+        "y": 1170
+      },
+      "LF": {
+        "x": 750,
+        "y": 679
+      },
+      "CF": {
+        "x": 1570,
+        "y": 476
+      },
+      "RF": {
+        "x": 2385,
+        "y": 683
+      }
+    },
+    "runners": {
+      "batter": {
+        "x": 1577,
+        "y": 1734
+      },
+      "first": {
+        "x": 2170,
+        "y": 1304
+      }
+    },
+    "running": {
+      "result": "single",
+      "destinations": {
+        "batter": "first",
+        "first": "out"
+      }
+    },
+    "movements": {
+      "SS": [
+        {
+          "path": [
+            {
+              "x": 1202,
+              "y": 935
+            },
+            {
+              "x": 1420,
+              "y": 1000
+            }
+          ],
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ],
+      "1B": [
+        {
+          "path": [
+            {
+              "x": 2081,
+              "y": 1172
+            },
+            {
+              "x": 2170,
+              "y": 1304
+            }
+          ],
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ],
+      "2B": [
+        {
+          "path": [
+            {
+              "x": 1934,
+              "y": 941
+            },
+            {
+              "x": 1572,
+              "y": 854
+            }
+          ],
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ],
+      "first": [
+        {
+          "path": [
+            {
+              "x": 2170,
+              "y": 1304
+            },
+            {
+              "x": 1572,
+              "y": 854
+            }
+          ],
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ]
+    },
+    "battedBall": {
+      "type": "ground_ball",
+      "fielding": "ground",
+      "fielder": "SS",
+      "start": {
+        "x": 1577,
+        "y": 1734
+      },
+      "destination": {
+        "x": 1420,
+        "y": 1000
+      },
+      "stepId": "contact"
+    },
+    "playSeq": [
+      "SS",
+      "2B",
+      "1B",
+      "2B"
+    ],
+    "playSeq2": [],
+    "animation": {
+      "version": 2
+    },
+    "steps": [
+      {
+        "id": "contact",
+        "name": "Contact"
+      },
+      {
+        "id": "step-follow",
+        "name": "Follow-up movements"
+      },
+      {
+        "id": "step-throws",
+        "name": "Throws"
+      }
+    ],
+    "throwSteps": [
+      "step-throws",
+      "step-throws",
+      "step-throws"
+    ],
+    "playbackPolicy": "events-v1",
+    "delivery": {
+      "durationMs": 300
+    },
+    "sourceSituation": null
+  }
+}

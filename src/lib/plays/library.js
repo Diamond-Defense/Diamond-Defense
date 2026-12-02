@@ -13,6 +13,7 @@ export function ballLabel(type){return {ground_ball:'Ground ball',line_drive:'Li
 
 // Placement is geometric, shared with the Designer; fielding is never guessed from the title.
 export function libraryBallDetails(record,type,location){
+ if(record.playKind==='no_contact'||type==='board'&&record.delivery&&!record.battedBall)return {placement:'No contact',variationLabel:record.audience?.staffVariant||'',fieldingReview:false,fieldingMethod:'Pitch · batter at bat'};
  const hit=type==='board'?record.battedBall:record.boardAnimation?.battedBall;
  const ballType=hit?.type||({grounder:'ground_ball',line:'line_drive',popup:'pop_fly'}[record.hitType]);
  const explicit=ballType==='ground_ball'?'ground':hit?.fielding;

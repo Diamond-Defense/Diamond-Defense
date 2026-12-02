@@ -2,7 +2,7 @@ import {newBoard,clone,hitFielding} from './board.js';
 import {TIMING_PROFILE} from './timing.js';
 import {groundFieldingSuggestion,timingReview,GROUND_CLEARANCE} from './timing-review.js';
 export const RELAY_CLEARANCE=140;
-export function newDesignerBoard(){return {...newBoard(),timingProfile:TIMING_PROFILE};}
+export function newDesignerBoard(){return {...newBoard(),timingProfile:TIMING_PROFILE,playbackPolicy:'events-v1'};}
 // Fill omissions, preserving explicit assignments, timings and routes on existing plays.
 export function applyMissingGroundDefaults(board){
  const next=clone(board);

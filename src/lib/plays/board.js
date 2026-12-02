@@ -37,7 +37,7 @@ export function validateBoard(board) {
   if(board.running){
     if(!['single','double','triple','home_run','out'].includes(board.running.result)||!record(board.running.destinations))issues.push('Choose valid automatic running settings.');
     else for(const [id,destination] of Object.entries(board.running.destinations)){
-      const allowed={batter:['first','second','third','home','out'],first:['hold','second','third','home','out'],second:['hold','third','home','out'],third:['hold','home','out']};
+      const allowed={batter:board.delivery&&!board.battedBall?['hold']:['first','second','third','home','out'],first:['hold','second','third','home','out'],second:['hold','third','home','out'],third:['hold','home','out']};
       if(!allowed[id]?.includes(destination))issues.push(`Choose a valid destination for ${id}.`);
     }
   }
@@ -49,7 +49,7 @@ export function validateBoard(board) {
       if(!Array.isArray(path)||path.length<2||path.length>512||!path.every(point)){issues.push(`Invalid path for ${id} movement ${i+1}.`);continue;}
       if(segment.durationMs!==undefined&&(!Number.isFinite(segment.durationMs)||segment.durationMs<250||segment.durationMs>30000))issues.push(`Choose a movement duration of 250–30000 ms for ${id} movement ${i+1}.`);
       const start=startCondition(segment,i);
-      if(!['step','pre_pitch','pitch_started','contact','previous_movement','ball_fielded','throw_started','throw_received'].includes(start.event) || (start.event==='previous_movement'&&!i)) issues.push(`Choose a valid start event for ${id} movement ${i+1}.`);
+      if(!['step','pre_pitch','pitch_started','pitch_received','contact','previous_movement','ball_fielded','throw_started','throw_received'].includes(start.event) || (start.event==='previous_movement'&&!i)) issues.push(`Choose a valid start event for ${id} movement ${i+1}.`);
       if(['throw_started','throw_received'].includes(start.event) && (!Number.isSafeInteger(start.throwIndex)||start.throwIndex<1||start.throwIndex>throwLegs(board).length)) issues.push(`${id} movement ${i+1} references an unavailable throw. Update its start event.`);
       const previous=i?segments[i-1]?.path?.at(-1):board.defenders?.[id]||board.runners?.[id];
       if(board.version===2&&point(previous)&&distance(path[0],previous)>0.01)issues.push(`${id} movement ${i+1} must start where the preceding movement ends.`);
@@ -57,6 +57,8 @@ export function validateBoard(board) {
   }
   const pointCount=Object.values(board.movements||{}).reduce((sum,segments)=>sum+(Array.isArray(segments)?segments.reduce((n,segment)=>n+(segment?.path?.length||0),0):0),0);
   if(pointCount>20000)issues.push('Too many movement points. Re-record shorter routes.');
+  if(board.playbackPolicy!==undefined&&board.playbackPolicy!=='events-v1')issues.push('Choose a supported playback policy.');
+  if(board.delivery!==undefined&&(!board.delivery||!Number.isFinite(board.delivery.durationMs)||board.delivery.durationMs<250||board.delivery.durationMs>5000))issues.push('Choose a pitch duration of 250–5000 ms.');
   if(board.timingProfile!==undefined&&board.timingProfile!==TIMING_PROFILE)issues.push('Choose a supported timing profile.');
   if(board.throwTimings!==undefined){
     if(!Array.isArray(board.throwTimings)||board.throwTimings.length>30||board.throwTimings.some(timing=>
@@ -76,9 +78,10 @@ export function validateBoard(board) {
 }
 export function fromSituation(situation, {coachBoard = false} = {}) {
   const b = newBoard();
+  if(situation.boardAnimation?.playbackPolicy==='events-v1')coachBoard=true;
   const result=situation.playOutcome?.result;
   b.running={result:['single','double','triple','home_run','out'].includes(result)?result:'single',destinations:{}};
-  if(situation.playOutcome?.batterResult)b.running.destinations.batter=situation.playOutcome.batterResult;
+  if(situation.playOutcome?.batterResult)b.running.destinations.batter=situation.playOutcome.batterResult==='at_bat'?'hold':situation.playOutcome.batterResult;
   for(const outcome of situation.runnerOutcomes||[])b.running.destinations[outcome.startingBase]=outcome.result;
   b.title = situation.title; b.outs = situation.outs; b.sourceSituation = clone(situation);
   b.defenders = { ...b.defenders, ...clone(situation.starts || {}) };
@@ -106,6 +109,8 @@ export function fromSituation(situation, {coachBoard = false} = {}) {
     b.movements = {...b.movements,...clone(situation.boardAnimation.movements)};
     b.battedBall = clone(situation.boardAnimation.battedBall);
     if (situation.boardAnimation.steps !== undefined) b.steps = clone(situation.boardAnimation.steps);
+    if (situation.boardAnimation.playbackPolicy) b.playbackPolicy=situation.boardAnimation.playbackPolicy;
+    if (situation.boardAnimation.delivery) b.delivery=clone(situation.boardAnimation.delivery);
     if (situation.boardAnimation.timingProfile !== undefined) b.timingProfile=situation.boardAnimation.timingProfile;
     if (situation.boardAnimation.throwTimings !== undefined) b.throwTimings=clone(situation.boardAnimation.throwTimings);
     if (situation.boardAnimation.throwSteps !== undefined) {
@@ -122,6 +127,10 @@ export function fromSituation(situation, {coachBoard = false} = {}) {
         if (situation.boardAnimation.runnerStarts[id]) b.runners[id] = clone(situation.boardAnimation.runnerStarts[id]);
       }
     }
+  }
+  if(b.playbackPolicy==='events-v1'&&situation.playOutcome){
+    b.running.destinations.batter=situation.playOutcome.batterResult==='at_bat'?'hold':situation.playOutcome.batterResult;
+    for(const runner of situation.runnerOutcomes||[])b.running.destinations[runner.startingBase]=runner.result;
   }
   // Derive explicit outcome flags without adding empty metadata or discarding
   // authored tag-up settings for runners without a structured outcome.
@@ -145,19 +154,21 @@ export function boardAnimation(board) {
     running: board.running,
     steps: board.steps,
     throwSteps: board.throwSteps,
+    ...(board.playbackPolicy && {playbackPolicy:board.playbackPolicy}),
+    ...(board.delivery && {delivery:board.delivery}),
     ...(board.timingProfile !== undefined && {timingProfile:board.timingProfile}),
     ...(board.throwTimings !== undefined && {throwTimings:board.throwTimings})
   });
 }
 export function toSituation(board, metadata) {
   const issues = validateBoard(board);
-  if (!board.battedBall) issues.push('Set the batted-ball destination before saving as a Situation.');
+  if (!board.battedBall&&!board.delivery) issues.push('Set the batted-ball destination or a no-contact pitch before saving as a Situation.');
   if (issues.length) throw new Error(issues.join('\n'));
   const targets = Object.fromEntries(POSITIONS.map(id => {
     const path = board.movements[id]?.at(-1)?.path;
     return [id, { ...(path?.at(-1) || board.defenders[id]), tol: board.sourceSituation?.targets?.[id]?.tol || DEFAULT_TOL, ...(path && {follow:'final'}) }];
   }));
-  return { ...metadata, key: `board-${crypto.randomUUID()}`, title:board.title, desc:metadata.desc || '', category:metadata.category || 'Coach Board', difficulty:metadata.difficulty || 'foundational', primaryCategory:metadata.primaryCategory || 'base-coverage', relatedCategories:metadata.relatedCategories || [], outs:board.outs, runnersOn:Object.fromEntries(['first','second','third'].map(base=>[base,!!board.runners[base]])), starts:clone(board.defenders), targets, hit:clone(board.battedBall.destination), hitType:{ground_ball:'grounder',line_drive:'line',fly_ball:'popup',pop_fly:'popup'}[board.battedBall.type], playSeq:clone(board.playSeq), playSeq2:clone(board.playSeq2), batterAdvance:{out:0,first:1,second:2,third:3,home:4}[metadata.playOutcome.batterResult], boardAnimation:boardAnimation(board) };
+  return { ...metadata, key: `board-${crypto.randomUUID()}`, title:board.title, desc:metadata.desc || '', category:metadata.category || 'Coach Board', difficulty:metadata.difficulty || 'foundational', primaryCategory:metadata.primaryCategory || 'base-coverage', relatedCategories:metadata.relatedCategories || [], outs:board.outs, runnersOn:Object.fromEntries(['first','second','third'].map(base=>[base,!!board.runners[base]])), starts:clone(board.defenders), targets, playKind:board.battedBall?'contact':'no_contact', hit:clone(board.battedBall?.destination||BASES_NATIVE.home), hitType:board.battedBall?{ground_ball:'grounder',line_drive:'line',fly_ball:'popup',pop_fly:'popup'}[board.battedBall.type]:'line', playSeq:clone(board.playSeq), playSeq2:clone(board.playSeq2), batterAdvance:{at_bat:0,out:0,first:1,second:2,third:3,home:4}[metadata.playOutcome.batterResult], boardAnimation:boardAnimation(board) };
 }
 // Smooth newly drawn routes without changing saved routes or their exact endpoints.
 export function cleanPath(points) {

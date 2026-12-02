@@ -1,0 +1,62 @@
+[
+  {
+    "file": "07-long-outfield-route.board.json",
+    "title": "Timing 07 — Long RF route and cutoff",
+    "expectedConflict": false,
+    "durationSeconds": 7.227911803293986,
+    "warnings": []
+  },
+  {
+    "file": "08-connected-approach.board.json",
+    "title": "Timing 08 — Three connected SS movements",
+    "expectedConflict": false,
+    "durationSeconds": 8.988,
+    "warnings": []
+  },
+  {
+    "file": "09-simultaneous-runners.board.json",
+    "title": "Timing 09 — Three runners on a gap double",
+    "expectedConflict": false,
+    "durationSeconds": 7.046869192192248,
+    "warnings": []
+  },
+  {
+    "file": "10-connected-backup.board.json",
+    "title": "Timing 10 — Coverage changes after release",
+    "expectedConflict": false,
+    "durationSeconds": 10.424552403584183,
+    "warnings": []
+  },
+  {
+    "file": "11-repeated-receivers.board.json",
+    "title": "Timing 11 — Repeated throws and runner out",
+    "expectedConflict": false,
+    "durationSeconds": 7.832,
+    "warnings": []
+  },
+  {
+    "file": "12-two-tagging-runners.board.json",
+    "title": "Timing 12 — Long catch route and two runners",
+    "expectedConflict": false,
+    "durationSeconds": 7.949531951317873,
+    "warnings": []
+  },
+  {
+    "file": "13-conflict-late-safe-start.board.json",
+    "title": "Timing 13 — EXPECTED CONFLICT - safe runner starts too late",
+    "expectedConflict": true,
+    "durationSeconds": 34.59748515353347,
+    "warnings": [
+      "batter: movement cues conflict with the selected safe result at first. Review its start cue or the throw sequence."
+    ]
+  },
+  {
+    "file": "14-conflict-route-misses-base.board.json",
+    "title": "Timing 14 — EXPECTED CONFLICT - safe route misses first",
+    "expectedConflict": true,
+    "durationSeconds": 5.808,
+    "warnings": [
+      "batter: the custom route does not reach first. Adjust its endpoint to demonstrate the selected outcome."
+    ]
+  }
+]

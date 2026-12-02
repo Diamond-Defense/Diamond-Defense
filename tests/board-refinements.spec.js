@@ -1,3 +1,5 @@
+import {applyReviewedEdit} from './helpers/play-library.js';
+import {selectStage as currentStage} from './helpers/play-library.js';
 import {openBattedBall,selectBoardStep,openRunnerAdvances} from './helpers/play-library.js';
 import {test,expect} from '@playwright/test';
 import {openLibraryPlay,boardAction} from './helpers/play-library.js';
@@ -17,28 +19,34 @@ test('custom timing saves, reloads, delays fielding and supports undo and redo',
  await expect(timing).toBeHidden();
  await page.getByText('Timing options',{exact:true}).click();
  await timing.selectOption('custom');await duration.fill('20');await duration.press('Tab');await expect(duration).toHaveValue('20');await undo.click();await expect(duration).toHaveValue('2');await redo.click();await expect(duration).toHaveValue('20');
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');const stored=(await (await page.request.get('/api/boards')).json()).find(item=>item.id===saved.id);expect(stored.board.movements.SS[0].durationMs).toBe(5000);
+ await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');const stored=(await (await page.request.get('/api/boards')).json()).find(item=>item.id===saved.id);expect(stored.board.movements.SS[0].durationMs).toBe(5000);
  await page.reload();await openLibraryPlay(page,'board',saved.id,board.title);await movement(page);await page.getByText('Timing options',{exact:true}).click();await expect(duration).toHaveValue('20');await expect(undo).toBeDisabled();
  await selectBoardStep(page,'Contact');await page.getByRole('button',{name:'Edit batted ball action',exact:true}).click();await expect(page.getByRole('note')).toHaveCount(0);await expect(page.getByText('SS fields the ball after 20.0 seconds from contact at Normal speed.',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Present',exact:true}).click();const controls=page.getByRole('region',{name:'Presentation controls'}),play=compilePlay(stored.board,{coachBoard:true});
- for(let i=1;i<play.steps.length;i++){await controls.getByRole('button',{name:'Next Step',exact:true}).click();if(play.steps[i]===play.contactTime+5000){await expect(controls.getByRole('status')).toContainText('Ball fielded');break;}}
+ await page.clock.install();
+ await page.getByRole('button',{name:'Present',exact:true}).click();
+ const play=compilePlay(stored.board,{coachBoard:true});
+ await page.getByRole('button',{name:'Play presentation',exact:true}).click();
+ await page.clock.runFor((play.contactTime+5000)/0.25+32);
+ await page.getByRole('button',{name:'Pause presentation',exact:true}).click();
+ await page.getByRole('button',{name:'Show presentation controls',exact:true}).click();
+ await expect(page.getByRole('complementary',{name:'Coach controls'}).getByRole('status')).toContainText('Ball fielded');
  await expect(page.getByRole('group',{name:'Edit history'})).toBeHidden();
 });
 test('undo restores deleted routes, groups pointer drags and clears redo after branching',async({page,baseURL})=>{
  const {board,saved}=await load(page,baseURL);await movement(page);const undo=page.getByRole('button',{name:'Undo',exact:true}),redo=page.getByRole('button',{name:'Redo',exact:true});
- await page.getByRole('button',{name:'Delete Movement',exact:true}).click();await undo.click();await page.getByRole('button',{name:'SS · Movement 1',exact:true}).click();await page.getByText('Timing options',{exact:true}).click();await expect(page.getByRole('combobox',{name:'Movement timing',exact:true})).toHaveValue('automatic');await redo.click();await expect(page.getByRole('combobox',{name:'Movement timing',exact:true})).toHaveCount(0);await undo.click();
+ await page.getByRole('button',{name:'Delete Movement',exact:true}).click();await applyReviewedEdit(page);await undo.click();await selectBoardStep(page,'Contact');await page.getByRole('button',{name:'SS · Movement 1',exact:true}).click();await page.getByText('Timing options',{exact:true}).click();await expect(page.getByRole('combobox',{name:'Movement timing',exact:true})).toHaveValue('automatic');await redo.click();await expect(page.getByRole('combobox',{name:'Movement timing',exact:true})).toHaveCount(0);await undo.click();
  await page.getByRole('button',{name:'Add movement',exact:true}).click();
  const token=page.getByRole('button',{name:'SS token',exact:true});await token.scrollIntoViewIfNeeded();const box=await token.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+100,box.y+40,{steps:10});await page.mouse.up();await expect(redo).toBeDisabled();await undo.click();await expect(redo).toBeEnabled();
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');const stored=(await (await page.request.get('/api/boards')).json()).find(item=>item.id===saved.id);expect(stored.board.movements.SS).toEqual(board.movements.SS);
- await redo.click();await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');const revised=(await (await page.request.get('/api/boards')).json()).find(item=>item.id===saved.id);expect(revised.id).toBe(saved.id);expect(revised.revision).toBe(stored.revision+1);expect(revised.board.movements.SS).not.toEqual(board.movements.SS);
+ await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');const stored=(await (await page.request.get('/api/boards')).json()).find(item=>item.id===saved.id);expect(stored.board.movements.SS).toEqual(board.movements.SS);
+ await redo.click();await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');const revised=(await (await page.request.get('/api/boards')).json()).find(item=>item.id===saved.id);expect(revised.id).toBe(saved.id);expect(revised.revision).toBe(stored.revision+1);expect(revised.board.movements.SS).not.toEqual(board.movements.SS);
 });
 
 test('title edits, running destinations, runner occupancy and outcome fields share local undo',async({page,baseURL})=>{
  const {board}=await load(page,baseURL),undo=page.getByRole('button',{name:'Undo',exact:true}),redo=page.getByRole('button',{name:'Redo',exact:true});
- await page.getByRole('textbox',{name:'Board name',exact:true}).fill('Changed title');await expect(undo).toBeEnabled();await undo.click();await expect(page.getByRole('textbox',{name:'Board name',exact:true})).toHaveValue(board.title);await redo.click();await expect(page.getByRole('textbox',{name:'Board name',exact:true})).toHaveValue('Changed title');
+ await currentStage(page,'Details');await page.getByRole('textbox',{name:'Board name',exact:true}).fill('Changed title');await expect(undo).toBeEnabled();await undo.click();await expect(page.getByRole('textbox',{name:'Board name',exact:true})).toHaveValue(board.title);await redo.click();await expect(page.getByRole('textbox',{name:'Board name',exact:true})).toHaveValue('Changed title');
  await openRunnerAdvances(page);await page.getByRole('combobox',{name:'Hit result',exact:true}).selectOption('double');await undo.click();await expect(page.getByRole('combobox',{name:'Hit result',exact:true})).toHaveValue('single');await redo.click();await expect(page.getByRole('combobox',{name:'Batter destination',exact:true})).toHaveValue('second');
- await page.getByRole('button',{name:'Starting alignment',exact:true}).click();await page.getByRole('checkbox',{name:'first',exact:true}).check();await undo.click();await expect(page.getByRole('checkbox',{name:'first',exact:true})).not.toBeChecked();await redo.click();await expect(page.getByRole('checkbox',{name:'first',exact:true})).toBeChecked();
- await boardAction(page,'Save as Situation');await page.getByRole('button',{name:'Create training draft',exact:true}).click();await openBattedBall(page,{outcomes:true});await page.getByRole('combobox',{name:'Play result',exact:true}).selectOption('triple');await undo.click();await expect(page.getByRole('combobox',{name:'Play result',exact:true})).toHaveValue('double');await redo.click();await expect(page.getByRole('combobox',{name:'Play result',exact:true})).toHaveValue('triple');
+ await currentStage(page,'Starting setup');await page.getByRole('checkbox',{name:'first',exact:true}).check();await undo.click();await expect(page.getByRole('checkbox',{name:'first',exact:true})).not.toBeChecked();await redo.click();await expect(page.getByRole('checkbox',{name:'first',exact:true})).toBeChecked();
+ await currentStage(page,'Review');await page.getByRole('button',{name:'Create training draft',exact:true}).click();await openBattedBall(page,{outcomes:true});await page.getByRole('combobox',{name:'Play result',exact:true}).selectOption('triple');await undo.click();await expect(page.getByRole('combobox',{name:'Play result',exact:true})).toHaveValue('double');await redo.click();await expect(page.getByRole('combobox',{name:'Play result',exact:true})).toHaveValue('triple');
 });
 
 test('dragging the batted ball recalculates the nearest fielder and flags the original throw',async({page,baseURL})=>{

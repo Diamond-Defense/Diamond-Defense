@@ -11,12 +11,12 @@ import type {
 
 const STARTING_BASES: StartingBase[] = ['first', 'second', 'third'];
 const PLAY_RESULTS: PlayResult[] = [
-  'single', 'double', 'triple', 'home_run', 'ground_rule_double',
+  'pitch', 'stolen_base', 'caught_stealing', 'single', 'double', 'triple', 'home_run', 'ground_rule_double',
   'groundout', 'caught_fly', 'caught_line', 'sacrifice_bunt',
   'squeeze_bunt', 'sacrifice_fly', 'fielders_choice', 'double_play',
   'error', 'other',
 ];
-const BATTER_RESULTS: BatterResult[] = ['out', 'first', 'second', 'third', 'home'];
+const BATTER_RESULTS: BatterResult[] = ['at_bat', 'out', 'first', 'second', 'third', 'home'];
 const RUNNER_DESTINATIONS: RunnerDestination[] = ['hold', 'second', 'third', 'home', 'out'];
 const OUT_TYPES: OutType[] = ['force', 'tag', 'catch', 'batter_first', 'other'];
 
@@ -64,7 +64,7 @@ function batterResultFromAdvance(advance: number): BatterResult {
 }
 
 function advanceFromBatterResult(result: BatterResult): number {
-  return { out: 0, first: 1, second: 2, third: 3, home: 4 }[result];
+  return { at_bat: 0, out: 0, first: 1, second: 2, third: 3, home: 4 }[result];
 }
 
 function defaultOutType(result: PlayResult, batterResult: BatterResult): OutType | undefined {
@@ -102,11 +102,19 @@ function normalizedOutType(value: unknown): OutType | undefined {
 }
 
 export function validateSituationOutcomes(
-  situation: Pick<Situation, 'outs' | 'runnersOn'>,
+  situation: Pick<Situation, 'outs' | 'runnersOn'> & Partial<Pick<Situation, 'playKind'>>,
   playOutcome: SituationPlayOutcome,
   runnerOutcomes: SituationRunnerOutcome[],
 ): string[] {
   const issues: string[] = [];
+  const noContact=situation.playKind==='no_contact';
+  if(noContact){
+    if(!['pitch','stolen_base','caught_stealing'].includes(playOutcome.result)||playOutcome.batterResult!=='at_bat')issues.push('A no-contact play must leave the batter at bat and use a pitch or steal result.');
+    if(playOutcome.batterOutType||playOutcome.batterOutOrder)issues.push('The batter remains at bat; remove batter out details.');
+    if(runnerOutcomes.some(r=>r.taggedUp||r.outType==='force'||r.outType==='catch'))issues.push('No-contact running cannot require a tag-up, force out, or airborne catch.');
+    if(playOutcome.result==='stolen_base'&&(!runnerOutcomes.some(r=>!['hold','out'].includes(r.result))||runnerOutcomes.some(r=>r.result==='out')))issues.push('A stolen-base result requires a safe advancing runner and no outs.');
+    if(playOutcome.result==='caught_stealing'&&!runnerOutcomes.some(r=>r.result==='out'))issues.push('Caught stealing requires a runner out.');
+  }else if(playOutcome.batterResult==='at_bat'||['pitch','stolen_base','caught_stealing'].includes(playOutcome.result))issues.push('Choose a no-contact pitch play before using an at-bat or steal outcome.');
   const expectedBases = STARTING_BASES.filter((base) => Boolean(situation.runnersOn?.[base]));
   const receivedBases = runnerOutcomes.map((runner) => runner.startingBase);
   if (new Set(receivedBases).size !== receivedBases.length) issues.push('Each starting runner can have only one outcome.');
@@ -134,7 +142,7 @@ export function validateSituationOutcomes(
   const minimumHitBase: Partial<Record<SituationPlayOutcome['result'], number>> = {
     single: 1, double: 2, triple: 3,
   };
-  const batterBase = { out: 0, first: 1, second: 2, third: 3, home: 4 }[playOutcome.batterResult];
+  const batterBase = { at_bat: 0, out: 0, first: 1, second: 2, third: 3, home: 4 }[playOutcome.batterResult];
   const batterResultMismatch = expectedBatterResult[playOutcome.result]
     ? playOutcome.batterResult !== expectedBatterResult[playOutcome.result]
     : minimumHitBase[playOutcome.result] !== undefined
@@ -166,7 +174,7 @@ export function validateSituationOutcomes(
   const occupied: string[] = runnerOutcomes
     .filter((runner) => !['out', 'home'].includes(runner.result))
     .map((runner) => runner.result === 'hold' ? runner.startingBase : runner.result);
-  if (playOutcome.batterResult !== 'out' && playOutcome.batterResult !== 'home') occupied.push(playOutcome.batterResult);
+  if (!['at_bat','out','home'].includes(playOutcome.batterResult)) occupied.push(playOutcome.batterResult);
   if (new Set(occupied).size !== occupied.length) issues.push('Two players cannot finish the play on the same base.');
 
   if (playOutcome.batterResult === 'first') {
@@ -203,6 +211,7 @@ export function validateSituationOutcomes(
 }
 
 export function normalizeSituationOutcomes(situation: Situation): NormalizedSituationOutcomes {
+  if(situation.playKind==='no_contact'&&(!situation.playOutcome||!Array.isArray(situation.runnerOutcomes)))throw new Error('Choose explicit no-contact play and runner outcomes.');
   if (!situation.playOutcome || !Array.isArray(situation.runnerOutcomes)) return inferLegacy(situation);
 
   // The current editor still changes these legacy fields. Prefer those edits
@@ -213,9 +222,9 @@ export function normalizeSituationOutcomes(situation: Situation): NormalizedSitu
   const legacyAdvance = integer(situation.batterAdvance, 0, 4, 0);
   const expectedBases = STARTING_BASES.filter((base) => Boolean(situation.runnersOn?.[base]));
   const suppliedBases = situation.runnerOutcomes.map((runner) => runner.startingBase);
-  if (structuredAdvance !== legacyAdvance
+  if (situation.playKind!=='no_contact' && (structuredAdvance !== legacyAdvance
     || expectedBases.length !== suppliedBases.length
-    || expectedBases.some((base) => !suppliedBases.includes(base))) {
+    || expectedBases.some((base) => !suppliedBases.includes(base)))) {
     return inferLegacy(situation);
   }
 
@@ -281,7 +290,7 @@ export function recommendedSituationOutcomes(situation: Pick<Situation, 'runners
     if(runners.has('first')) runners.set('first',{startingBase:'first',result:'out',outType:'force',outOrder:1,taggedUp:false});
     batterOutType='batter_first';batterOutOrder=bases.includes('first')?2:1;
   }
-  return {batterAdvance,playOutcome:{result,batterResult:batterResultFromAdvance(batterAdvance),outsRecorded,...(batterOutType?{batterOutType}:{}),...(batterOutOrder?{batterOutOrder}:{}),reviewStatus:'ready'},runnerOutcomes:[...runners.values()]};
+  return {batterAdvance,playOutcome:{result,batterResult:['pitch','stolen_base','caught_stealing'].includes(result)?'at_bat':batterResultFromAdvance(batterAdvance),outsRecorded,...(batterOutType?{batterOutType}:{}),...(batterOutOrder?{batterOutOrder}:{}),reviewStatus:'ready'},runnerOutcomes:[...runners.values()]};
 }
 
 

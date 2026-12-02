@@ -5800,6 +5800,8 @@ function wireOnce(){
     const animationDuration = getPlayAnimationDuration();
     const animationOptions = { duration:animationDuration };
     animateHit(ht, { ...animationOptions, useAuthoredType:true });
+    // No-contact opening already animates runners and applies its shared-clock outcome.
+    if(currentSituation.playKind==='no_contact')return;
 
     const resolvedOutcome = resolveSituationOutcome(currentSituation);
     liveRunners = { ...resolvedOutcome.initialRunners };

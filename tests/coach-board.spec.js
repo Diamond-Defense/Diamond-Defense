@@ -1,3 +1,5 @@
+import {applyReviewedEdit} from './helpers/play-library.js';
+import {selectStage as currentStage} from './helpers/play-library.js';
 import {addBoardStep,selectBoardStep,addBoardThrow} from './helpers/play-library.js';
 import {openLibraryPlay,boardAction} from './helpers/play-library.js';
 import { test, expect, request as requests } from '@playwright/test';
@@ -23,50 +25,45 @@ test('coach board authors curved movement, replays, reloads and converts to exis
  await page.request.post('/api/auth/login',{headers,data:{role:'admin',password:'password'}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/');await expect(page.locator('html')).toHaveAttribute('data-diq-runtime','loaded');await page.evaluate(()=>window.__DIQ_READY__);await expect(page.locator('#fieldImg')).toBeVisible();
- await page.getByRole('button',{name:'Coach Board',exact:true}).click();
- await expect(page.getByRole('dialog')).toBeVisible();await page.getByRole('dialog').getByRole('button',{name:'New Board',exact:true}).click();await expect(page.getByRole('heading',{name:'Coach Board',exact:true})).toBeVisible();
- const name=`UI Board ${Date.now()}`;await page.getByLabel('Board name').fill(name);
+ await page.getByRole('link',{name:'Coach Board',exact:true}).click();
+ await expect(page.getByRole('dialog')).toBeVisible();await page.getByRole('dialog').getByRole('button',{name:'New Board',exact:true}).click();await expect(page.getByRole('heading',{name:'Board editor',exact:true})).toBeVisible();
+ const name=`UI Board ${Date.now()}`;await currentStage(page,'Details');await page.getByLabel('Board name').fill(name);
+ await currentStage(page,'Starting setup');
  const token=page.getByRole('button',{name:'SS token',exact:true});
  await token.scrollIntoViewIfNeeded();const box=await token.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+50,box.y+20,{steps:8});await page.mouse.up();
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');
+ await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');
  let boards=await (await page.request.get('/api/boards')).json();const created=boards.find(b=>b.board.title===name);expect(created.board.movements).toEqual({});expect(created.board.defenders.SS).not.toEqual(newBoard().defenders.SS);
  await addBoardStep(page);await page.getByRole('button',{name:'Add movement',exact:true}).click();await token.scrollIntoViewIfNeeded();const start=await token.boundingBox();let field=await page.locator('.board-field').boundingBox();
  await page.mouse.move(start.x+start.width/2,start.y+start.height/2);await page.mouse.down();await page.mouse.move(start.x,start.y-80,{steps:10});await page.mouse.move(start.x+100,start.y-90,{steps:10});await page.mouse.move(start.x+140,start.y+10,{steps:10});await page.mouse.up();
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');boards=await (await page.request.get('/api/boards')).json();expect(boards.find(b=>b.id===created.id).board.movements.SS[0].path.length).toBeGreaterThan(3);
+ await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');boards=await (await page.request.get('/api/boards')).json();expect(boards.find(b=>b.id===created.id).board.movements.SS[0].path.length).toBeGreaterThan(3);
  await page.getByRole('button',{name:'Done moving',exact:true}).click();await page.getByRole('button',{name:'Set batted ball',exact:true}).click();await page.getByRole('combobox',{name:'Hit result',exact:true}).selectOption('single');await page.getByLabel('Batted-ball type').selectOption('fly_ball');await page.locator('.board-field').scrollIntoViewIfNeeded();field=await page.locator('.board-field').boundingBox();await page.mouse.click(field.x+field.width*0.25,field.y+field.height*0.3);
  await addBoardStep(page);
  await addBoardThrow(page,'SS','2B');
  await addBoardThrow(page,null,'1B');
  await page.getByRole('button',{name:'2B → 1B',exact:true}).click();
- await page.getByRole('button',{name:'Delete throw',exact:true}).click();
+ await page.getByRole('button',{name:'Delete throw',exact:true}).click();await applyReviewedEdit(page);
  await addBoardThrow(page,null,'1B');
  await expect(page.getByRole('button',{name:'2B → 1B',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Preview',exact:true}).click();await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Pause',exact:true}).click();
  await page.getByText('Preview options',{exact:true}).click();for(let i=0;i<8 && await page.locator('.board-field .seq-badge').count()<3;i++)await page.getByRole('button',{name:'Next Step',exact:true}).click();await expect(page.locator('.board-field .seq-badge')).toHaveCount(3);
  await page.getByRole('button',{name:'Replay',exact:true}).click();await expect(page.locator('.board-field .seq-badge')).toHaveCount(0);
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');
+ await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');
  await page.reload();await openLibraryPlay(page,'board',created.id,name);await expect(page.getByLabel('Board name')).toHaveValue(name);
- await boardAction(page,'Save as Situation');await page.getByRole('button',{name:'Create training draft',exact:true}).click();await page.getByRole('navigation',{name:'Editor tools'}).getByRole('button',{name:'Review'}).click();await expect(page.getByRole('navigation',{name:'Authoring modes'})).toHaveCount(0);await expect(page.getByRole('region',{name:'Playback controls'})).toHaveCount(0);await expect(page.getByRole('button',{name:'Publish Situation',exact:true})).toBeDisabled();
- await page.getByLabel('I confirm these play and runner outcomes').check();await page.getByRole('button',{name:'Publish Situation',exact:true}).click();await expect(page.getByRole('status')).toContainText('created.');
+ await currentStage(page,'Review');await page.getByRole('button',{name:'Create training draft',exact:true}).click();await page.getByRole('navigation',{name:'Editor stages'}).getByRole('button',{name:/Review & publish$/}).click();await expect(page.getByRole('navigation',{name:'Authoring modes'})).toHaveCount(0);await expect(page.getByRole('region',{name:'Playback controls'})).toHaveCount(0);await expect(page.getByRole('button',{name:'Publish Situation',exact:true})).toBeDisabled();
+ await page.getByLabel('I confirm these play and runner outcomes').check();await page.getByRole('button',{name:'Publish Situation',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Situation published.');
  const situation=(await (await page.request.get('/api/situations')).json()).find(s=>s.title===name);expect(situation.targets.SS.x).toBeCloseTo(boards.find(b=>b.id===created.id).board.movements.SS[0].path.at(-1).x);expect(situation.boardAnimation.version).toBe(2);expect(situation.batterAdvance).toBe(0);expect(situation.playOutcome).toMatchObject({result:'caught_fly',batterResult:'out',outsRecorded:1,batterOutType:'catch'});
- await page.getByRole('button',{name:'Back to play timeline',exact:true}).click();await page.getByRole('button',{name:'Present',exact:true}).click();await page.getByRole('region',{name:'Presentation controls'}).getByRole('button',{name:'Next Step',exact:true}).click();await page.getByRole('region',{name:'Presentation controls'}).getByRole('button',{name:'Replay',exact:true}).click();await page.getByRole('button',{name:'Exit Presentation',exact:true}).click();await expect(page.getByRole('button',{name:'Situation Details',exact:true})).toHaveCount(0);await openLibraryPlay(page,'situation',situation.key,situation.title);await expect(page.getByRole('status')).toContainText('Situation loaded');expect(errors).toEqual([]);await page.screenshot({path:'/tmp/coach-board-desktop.png',fullPage:true});
- await Promise.all([page.waitForEvent('load'),page.getByRole('link',{name:'Back to Play',exact:true}).click()]);await expect(page.locator('html')).toHaveAttribute('data-diq-runtime','loaded');await page.evaluate(()=>window.__DIQ_READY__);await expect(page.locator('#coachBoardLink')).toBeVisible();await expect(page.locator('#accountMenuTriggerLabel')).toHaveText('Administrator');await expect(page.locator('.training-navigation')).toBeVisible();expect(errors).toEqual([]);await page.evaluate(key=>setSituation(key),situation.key);await expect(page.locator('#fieldImg')).toBeVisible();await page.request.delete(`/api/situations/${situation.key}`,{headers:{...headers,'If-Match':String(situation.revision)}});
+ await page.getByRole('button',{name:'Back to play timeline',exact:true}).click();await page.getByRole('button',{name:'Present',exact:true}).click();await page.getByRole('button',{name:'Play presentation',exact:true}).click();await expect(page.getByRole('button',{name:'Pause presentation',exact:true})).toBeVisible();await page.getByRole('button',{name:'Replay presentation',exact:true}).click();await expect(page.getByRole('button',{name:'Play presentation',exact:true})).toBeVisible();await page.getByRole('button',{name:'Show presentation controls',exact:true}).click();await page.getByRole('button',{name:'Back to Designer',exact:true}).click();await expect(page.getByRole('button',{name:'Situation Details',exact:true})).toHaveCount(0);await openLibraryPlay(page,'situation',situation.key,situation.title);await expect(page.locator('.board-message')).toContainText('Situation loaded');expect(errors).toEqual([]);await page.screenshot({path:'/tmp/coach-board-desktop.png',fullPage:true});
+ await Promise.all([page.waitForEvent('load'),page.getByRole('link',{name:'Play',exact:true}).click()]);await expect(page.locator('html')).toHaveAttribute('data-diq-runtime','loaded');await page.evaluate(()=>window.__DIQ_READY__);await expect(page.getByRole('navigation',{name:'Application'}).getByRole('link',{name:'Coach Board',exact:true})).toBeVisible();await expect(page.locator('.navigation-profile')).toContainText('Diamond Defense Admin');await expect(page.getByRole('navigation',{name:'Application'}).getByRole('link',{name:'Training',exact:true})).toBeVisible();expect(errors).toEqual([]);await page.evaluate(key=>setSituation(key),situation.key);await expect(page.locator('#fieldImg')).toBeVisible();await page.request.delete(`/api/situations/${situation.key}`,{headers:{...headers,'If-Match':String(situation.revision)}});
 });
 
-test('phone touch input records runner routes and keeps controls within the viewport',async({browser,baseURL})=>{
- const context=await browser.newContext({baseURL,viewport:{width:390,height:844},hasTouch:true,isMobile:true});
- const headers={Origin:new URL(baseURL).origin};await context.request.post('/api/auth/login',{headers,data:{role:'admin',password:'password'}});
- const page=await context.newPage();await page.goto('/coach-board?edit=1');await page.getByLabel('Board name').fill(`Touch Board ${Date.now()}`);
- await page.getByRole('checkbox',{name:'first',exact:true}).check();await addBoardStep(page);await page.getByRole('button',{name:'Add movement',exact:true}).click();
- const token=page.getByRole('button',{name:'first token',exact:true});await token.scrollIntoViewIfNeeded();const box=await token.boundingBox();
- const cdp=await context.newCDPSession(page);const x=box.x+box.width/2,y=box.y+box.height/2;
- await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
- for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-i*6,y:y-i*4}]});
- await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');
- const title=await page.getByLabel('Board name').inputValue();const saved=(await (await context.request.get('/api/boards')).json()).find(b=>b.board.title===title);expect(saved.board.movements.first[0].path.length).toBeGreaterThan(2);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
- await page.screenshot({path:'/tmp/coach-board-phone.png',fullPage:true});await context.close();
+test('unsupported screens show the size notice instead of interactive builder controls',async({page,baseURL})=>{
+ const headers={Origin:new URL(baseURL).origin};await page.request.post('/api/auth/login',{headers,data:{role:'admin',password:'password'}});
+ await page.setViewportSize({width:390,height:844});await page.goto('/coach-board?edit=1');
+ await expect(page.getByRole('heading',{name:'Open Diamond Defence on a tablet or computer',exact:true})).toBeVisible();
+ await expect(page.getByRole('navigation',{name:'Editor stages'})).toBeHidden();
+ await expect(page.getByRole('button',{name:'Save Board',exact:true})).toBeHidden();
+ await page.goto('/coach-board');await expect(page.getByRole('dialog')).toBeHidden();
+ await expect(page.locator('#screenSizeGate')).toBeVisible();
 });
 
 test('coaches save their own boards and cannot read or overwrite another owner’s board',async({request,baseURL})=>{
@@ -91,15 +88,16 @@ test('coaches save their own boards and cannot read or overwrite another owner�
 
 test('segmented authoring records from prior endpoints and preserves events on reload',async({page,baseURL})=>{
  const headers={Origin:new URL(baseURL).origin};await page.request.post('/api/auth/login',{headers,data:{role:'admin',password:'password'}});
- await page.goto('/coach-board?edit=1');const title=`Segments ${Date.now()}`;await page.getByLabel('Board name').fill(title);
+ await page.goto('/coach-board?edit=1');const title=`Segments ${Date.now()}`;await currentStage(page,'Details');await page.getByLabel('Board name').fill(title);
  await addBoardStep(page);
  async function drag(dx,dy){const token=page.getByRole('button',{name:'SS token',exact:true});await token.scrollIntoViewIfNeeded();const r=await token.boundingBox(),x=r.x+r.width/2,y=r.y+r.height/2;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+dx/2,y+dy-25,{steps:8});await page.mouse.move(x+dx,y+dy,{steps:8});await page.mouse.up();}
  await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag(30,-20);await addBoardStep(page);await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag(40,20);await page.getByRole('button',{name:'Done moving',exact:true}).click();
- await page.getByRole('button',{name:'SS · Movement 2',exact:true}).click();await page.getByText('Timing options',{exact:true}).click();await page.getByRole('combobox',{name:'Start movement',exact:true}).selectOption('ball_fielded');await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');
+ await selectBoardStep(page,'Step 3');
+ await page.getByRole('button',{name:'SS · Movement 2',exact:true}).click();await page.getByText('Timing options',{exact:true}).click();await page.getByRole('combobox',{name:'Start movement',exact:true}).selectOption('ball_fielded');await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');
  let item=(await (await page.request.get('/api/boards')).json()).find(item=>item.board.title===title);expect(item.board.version).toBe(2);expect(item.board.movements.SS).toHaveLength(2);expect(item.board.movements.SS[1].path[0]).toEqual(item.board.movements.SS[0].path.at(-1));expect(item.board.movements.SS[1].start.event).toBe('ball_fielded');
- await selectBoardStep(page,'Step 2');await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag(-15,15);await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');item=(await (await page.request.get('/api/boards')).json()).find(record=>record.id===item.id);expect(item.board.movements.SS[1].path[0]).toEqual(item.board.movements.SS[0].path.at(-1));
+ await selectBoardStep(page,'Step 2');await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag(-15,15);await applyReviewedEdit(page);await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');item=(await (await page.request.get('/api/boards')).json()).find(record=>record.id===item.id);expect(item.board.movements.SS[1].path[0]).toEqual(item.board.movements.SS[0].path.at(-1));
  await page.reload();await openLibraryPlay(page,'board',item.id,title);await selectBoardStep(page,'Step 3');await page.getByRole('button',{name:'SS · Movement 2',exact:true}).click();await page.getByText('Timing options',{exact:true}).click();await expect(page.getByRole('combobox',{name:'Start movement',exact:true})).toHaveValue('ball_fielded');
- await page.getByRole('button',{name:'Delete Movement',exact:true}).click();await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');item=(await (await page.request.get('/api/boards')).json()).find(record=>record.id===item.id);expect(item.board.movements.SS).toHaveLength(1);
+ await page.getByRole('button',{name:'Delete Movement',exact:true}).click();await applyReviewedEdit(page);await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');item=(await (await page.request.get('/api/boards')).json()).find(record=>record.id===item.id);expect(item.board.movements.SS).toHaveLength(1);
 });
 
 test('v1 boards remain readable and unavailable throw events are rejected server-side',async({request,baseURL})=>{
@@ -153,20 +151,20 @@ test('Board names are unique per owner across creation and renaming, including c
  expect(responses.map(r=>r.status()).sort()).toEqual([201,409]);const saved=await responses.find(r=>r.status()===201).json();
  const alias={...board,title:`  ${board.title.toUpperCase()}  `};expect((await request.post('/api/boards',{headers,data:{board:alias}})).status()).toBe(409);
  board.outs=1;expect((await request.post('/api/boards',{headers,data:{...saved,board}})).status()).toBe(200);
- const other={...newBoard(),title:`Other ${Date.now()}`};const created=await request.post('/api/boards',{headers,data:{board:other}});expect(created.status()).toBe(201);const second=await created.json();
+ const other={...newBoard(),title:`Other ${Date.now()}`};const created=await request.post('/api/boards',{headers,data:{board:other}});expect(created.status(),await created.text()).toBe(201);const second=await created.json();
  const rejected=await request.post('/api/boards',{headers,data:{...second,board:alias}});expect(rejected.status()).toBe(409);expect((await rejected.json()).error).toContain('already have a Board');
  const listed=await (await request.get('/api/boards')).json();expect(listed.find(b=>b.id===second.id).board.title).toBe(other.title);expect(listed.filter(b=>b.board.title===board.title)).toHaveLength(1);
 });
 
 test('movement endpoints remain visible and return throws retain repeated defenders',async({page,baseURL})=>{
- const headers={Origin:new URL(baseURL).origin};await page.request.post('/api/auth/login',{headers,data:{role:'admin',password:'password'}});await page.goto('/coach-board?edit=1');const title=`Movement endpoints ${Date.now()}`;await page.getByLabel('Board name').fill(title);await addBoardStep(page);
+ const headers={Origin:new URL(baseURL).origin};await page.request.post('/api/auth/login',{headers,data:{role:'admin',password:'password'}});await page.goto('/coach-board?edit=1');const title=`Movement endpoints ${Date.now()}`;await currentStage(page,'Details');await page.getByLabel('Board name').fill(title);await addBoardStep(page);
  const token=page.getByRole('button',{name:'SS token',exact:true});const read=()=>token.evaluate(el=>({x:parseFloat(el.style.left),y:parseFloat(el.style.top)}));
  async function drag(){await token.scrollIntoViewIfNeeded();const box=await token.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+40,box.y+box.height/2-25,{steps:6});await page.mouse.up();}
- await expect(page.locator('.board-movement-path')).toHaveCount(0);await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag();await expect(page.locator('.board-movement-path[data-position=SS]')).toHaveCount(1);const endpoint=await read();await addBoardStep(page);expect(await read()).toEqual(endpoint);await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag();await expect(page.locator('.board-movement-path[data-position=SS]')).toHaveCount(1);const second=await read();await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');let record=(await (await page.request.get('/api/boards')).json()).find(r=>r.board.title===title);expect(record.board.movements.SS).toHaveLength(2);expect(record.board.movements.SS[1].path[0]).toEqual(record.board.movements.SS[0].path.at(-1));expect(second.x).toBeCloseTo(record.board.movements.SS[1].path.at(-1).x/3200*100);
+ await expect(page.locator('.board-movement-path')).toHaveCount(0);await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag();await expect(page.locator('.board-movement-path[data-position=SS]')).toHaveCount(1);const endpoint=await read();await addBoardStep(page);expect(await read()).toEqual(endpoint);await page.getByRole('button',{name:'Add movement',exact:true}).click();await drag();await expect(page.locator('.board-movement-path[data-position=SS]')).toHaveCount(1);const second=await read();await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');let record=(await (await page.request.get('/api/boards')).json()).find(r=>r.board.title===title);expect(record.board.movements.SS).toHaveLength(2);expect(record.board.movements.SS[1].path[0]).toEqual(record.board.movements.SS[0].path.at(-1));expect(second.x).toBeCloseTo(record.board.movements.SS[1].path.at(-1).x/3200*100);
  await page.getByRole('button',{name:'Done moving',exact:true}).click();await page.getByRole('button',{name:'Set batted ball',exact:true}).click();await page.getByRole('combobox',{name:'Hit result',exact:true}).selectOption('single');await page.getByRole('button',{name:'Set batted-ball destination',exact:true}).click({position:{x:80,y:80}});await addBoardStep(page);await addBoardThrow(page,'C','2B');await addBoardThrow(page,null,'C');
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.getByRole('button',{name:'Preview',exact:true}).click();
  await expect(page.getByRole('button',{name:'C token',exact:true}).locator('.seq-badge')).toHaveText('1, 3');
  await expect(page.getByRole('button',{name:'2B token',exact:true}).locator('.seq-badge')).toHaveText('2');
- await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Board saved.');record=(await (await page.request.get('/api/boards')).json()).find(r=>r.board.title===title);expect(record.board.playSeq).toEqual(['C','2B','C']);
+ await page.getByRole('button',{name:'Save Board',exact:true}).click();await expect(page.locator('.board-message')).toHaveText('Board saved.');record=(await (await page.request.get('/api/boards')).json()).find(r=>r.board.title===title);expect(record.board.playSeq).toEqual(['C','2B','C']);
 });

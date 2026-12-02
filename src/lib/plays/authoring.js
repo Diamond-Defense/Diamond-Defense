@@ -54,6 +54,7 @@ export function situationDraft(board, source = board.sourceSituation) {
     return [id,{...clone(source.targets?.[id]||{}),x:end.x,y:end.y}];
   }));
   draft.playSeq=clone(board.playSeq);draft.playSeq2=clone(board.playSeq2);
+  draft.playKind=board.battedBall?'contact':'no_contact';
   if(board.battedBall){draft.hit=clone(board.battedBall.destination);draft.hitType={ground_ball:'grounder',line_drive:'line',fly_ball:'popup',pop_fly:'popup'}[board.battedBall.type];}
   draft.boardAnimation=boardAnimation(board);
   const original=fromSituation(source,{coachBoard:true});
@@ -65,7 +66,7 @@ export function syncSituationAnimation(situation) {
   if(!situation)return null;
   const draft=clone(situation);
   if(draft.boardAnimation){
-    const { running, runnerStarts, steps, throwSteps, throwTimings, timingProfile } = draft.boardAnimation;
+    const { running, runnerStarts, steps, throwSteps, throwTimings, timingProfile, playbackPolicy, delivery } = draft.boardAnimation;
     const board=fromSituation(draft,{coachBoard:true});
     draft.boardAnimation={
       version:2,
@@ -75,6 +76,8 @@ export function syncSituationAnimation(situation) {
       ...(runnerStarts && {runnerStarts:board.runners}),
       ...(steps !== undefined && {steps:board.steps}),
       ...(throwSteps !== undefined && {throwSteps:board.throwSteps}),
+      ...(playbackPolicy !== undefined && {playbackPolicy:board.playbackPolicy}),
+      ...(delivery !== undefined && {delivery:board.delivery}),
       ...(timingProfile !== undefined && {timingProfile:board.timingProfile}),
       ...(throwTimings !== undefined && {throwTimings:board.throwTimings})
     };
@@ -85,7 +88,8 @@ export function animationIssues(situation) {
   if(!situation?.boardAnimation)return [];
   if(![1,2].includes(situation.boardAnimation.version))return [{message:'Unsupported instructional animation version.',section:'sbTargetsSubsec',severity:'error'}];
   try{
-    compilePlay(fromSituation(situation));
+    const compiled=compilePlay(fromSituation(situation));
+    if(compiled.modern&&compiled.timingWarnings.length)throw new Error(compiled.timingWarnings.join(' '));
     const {running, runnerStarts}=situation.boardAnimation;
     if(running!==undefined||runnerStarts!==undefined||situation.boardAnimation.steps!==undefined){
       const board=fromSituation(situation,{coachBoard:true});
@@ -124,11 +128,30 @@ export function situationPlayIssues(situation) {
     if(!Number.isFinite(Number(situation?.targets?.[id]?.tol))||Number(situation.targets[id].tol)<5)add(`${id}: set a valid target tolerance.`,'sbTargetsSubsec');
   }
   if(POSITIONS.every(id=>situation?.targets?.[id]?.enabled===false))add('Enable at least one scoring target.','sbTargetsSubsec');
-  if(!point(situation?.hit))add('Set the ball landing spot within the field.','sbBallHitSubsec');
+  if(situation?.playKind!=='no_contact'&&!point(situation?.hit))add('Set the ball landing spot within the field.','sbBallHitSubsec');
   if(![0,1,2].includes(situation?.outs))add('Choose 0, 1, or 2 starting outs.','sbRunnersSubsec');
   for(const field of ['playSeq','playSeq2']){
     const seq=situation?.[field]||[];
     if(!Array.isArray(seq)||seq.length===1||seq.length>30||seq.some(id=>!POSITIONS.includes(id)))add(`Use an empty ${field==='playSeq'?'primary':'secondary'} sequence or at least two valid defensive positions.`,'seqSubsec');
   }
+  if(situation?.playKind!==undefined&&!['contact','no_contact'].includes(situation.playKind))add('Choose contact or no-contact training.','sbBallHitSubsec');
+  if(situation?.boardAnimation)try{for(const message of trainingPlayIssues(fromSituation(situation,{coachBoard:true})))add(message,'sbBallHitSubsec');}catch(error){add(`Instructional movement: ${error.message}`,'sbTargetsSubsec');}
+  if(situation?.playKind==='no_contact'&&(situation.boardAnimation?.battedBall!==null||!situation.boardAnimation?.delivery))add('A no-contact Situation requires a pitch and no batted ball.','sbBallHitSubsec');
   return [...issues,...animationIssues(situation)];
+}
+
+// Publication boundary shared by editor and API; Board-only pickoffs remain valid Boards.
+export function trainingPlayIssues(board){
+ const issues=[],steps=playSteps(board),legs=throwLegs(board);
+ const anchor=board.battedBall?hitStep(board,steps):board.delivery?.stepId;
+ const order=steps.findIndex(step=>step.id===anchor);
+ if(!board.battedBall&&!board.delivery)issues.push('Add contact or a no-contact pitch before creating training content.');
+ if(board.delivery&&!board.battedBall&&board.playbackPolicy!=='events-v1')issues.push('Use shared event playback for no-contact training.');
+ if(legs.some(leg=>{const index=steps.findIndex(s=>s.id===throwStep(board,leg.index,steps));return order<0||index<order;}))issues.push('Pickoff and pre-delivery throws remain Board-only.');
+ if(!board.battedBall&&board.delivery){
+   if(order<0)issues.push('Place the pitch in a play step.');
+   if(board.movements.batter?.length||board.running?.destinations?.batter&&board.running.destinations.batter!=='hold')issues.push('The batter must remain at bat without a running route in a no-contact play.');
+   if(legs.length&&legs[0].from!=='C')issues.push('The catcher must make the first throw after the pitch.');
+ }
+ return issues;
 }

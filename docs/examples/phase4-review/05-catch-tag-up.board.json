@@ -1,0 +1,153 @@
+{
+  "format": "diamond-defence-coach-board",
+  "version": 1,
+  "board": {
+    "version": 2,
+    "title": "Review 05 — Airborne catch and tag-up",
+    "outs": 0,
+    "offenseNumbers": {
+      "batter": 10,
+      "first": 21,
+      "second": 32,
+      "third": 43
+    },
+    "defenders": {
+      "P": {
+        "x": 1570,
+        "y": 1240
+      },
+      "C": {
+        "x": 1578,
+        "y": 1833
+      },
+      "1B": {
+        "x": 2081,
+        "y": 1172
+      },
+      "2B": {
+        "x": 1934,
+        "y": 941
+      },
+      "SS": {
+        "x": 1202,
+        "y": 935
+      },
+      "3B": {
+        "x": 1047,
+        "y": 1170
+      },
+      "LF": {
+        "x": 750,
+        "y": 679
+      },
+      "CF": {
+        "x": 1570,
+        "y": 476
+      },
+      "RF": {
+        "x": 2385,
+        "y": 683
+      }
+    },
+    "runners": {
+      "batter": {
+        "x": 1577,
+        "y": 1734
+      },
+      "third": {
+        "x": 962,
+        "y": 1305
+      }
+    },
+    "running": {
+      "result": "out",
+      "destinations": {
+        "batter": "out",
+        "third": "home"
+      },
+      "taggedUp": {
+        "third": true
+      }
+    },
+    "movements": {
+      "CF": [
+        {
+          "path": [
+            {
+              "x": 1570,
+              "y": 476
+            },
+            {
+              "x": 1600,
+              "y": 450
+            }
+          ],
+          "durationMs": 700,
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ],
+      "C": [
+        {
+          "path": [
+            {
+              "x": 1578,
+              "y": 1833
+            },
+            {
+              "x": 1577,
+              "y": 1734
+            }
+          ],
+          "durationMs": 500,
+          "stepId": "contact",
+          "start": {
+            "event": "contact"
+          }
+        }
+      ]
+    },
+    "battedBall": {
+      "type": "fly_ball",
+      "fielding": "caught",
+      "fielder": "CF",
+      "start": {
+        "x": 1577,
+        "y": 1734
+      },
+      "destination": {
+        "x": 1600,
+        "y": 450
+      },
+      "stepId": "contact"
+    },
+    "playSeq": [
+      "CF",
+      "C"
+    ],
+    "playSeq2": [],
+    "animation": {
+      "version": 2
+    },
+    "steps": [
+      {
+        "id": "contact",
+        "name": "Contact"
+      },
+      {
+        "id": "step-throws",
+        "name": "Throws"
+      }
+    ],
+    "throwSteps": [
+      "step-throws"
+    ],
+    "playbackPolicy": "events-v1",
+    "delivery": {
+      "durationMs": 300
+    },
+    "sourceSituation": null
+  }
+}

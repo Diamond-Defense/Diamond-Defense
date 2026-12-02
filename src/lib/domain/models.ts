@@ -48,8 +48,11 @@ export interface RunnersOn {
 
 export type StartingBase = 'first' | 'second' | 'third';
 export type RunnerDestination = 'hold' | 'second' | 'third' | 'home' | 'out';
-export type BatterResult = 'out' | 'first' | 'second' | 'third' | 'home';
+export type BatterResult = 'at_bat' | 'out' | 'first' | 'second' | 'third' | 'home';
 export type PlayResult =
+  | 'pitch'
+  | 'stolen_base'
+  | 'caught_stealing'
   | 'single'
   | 'double'
   | 'triple'
@@ -97,9 +100,11 @@ export interface PlayMovementSegment {
   path: Point[];
   durationMs?: number;
   stepId?: string;
-  start?: {event:'step'|'pre_pitch'|'pitch_started'|'contact'|'previous_movement'|'ball_fielded'|'throw_started'|'throw_received';throwIndex?:number};
+  start?: {event:'step'|'pre_pitch'|'pitch_started'|'pitch_received'|'contact'|'previous_movement'|'ball_fielded'|'throw_started'|'throw_received';throwIndex?:number};
 }
 export interface SituationAnimation {
+  playbackPolicy?: 'events-v1';
+  delivery?: {durationMs:number;stepId?:string};
   version: 1 | 2;
   movements: Partial<Record<PositionId | 'batter' | StartingBase, PlayMovementSegment[]>>;
   battedBall: {type:'ground_ball'|'line_drive'|'fly_ball'|'pop_fly';start:Point;destination:Point;fielder?:PositionId | null;fielding?:'caught'|'ground';bounce?:{durationMs:number;distance:number;height:number};stepId?:string} | null;
@@ -138,6 +143,8 @@ export interface Situation {
   runnersOn: RunnersOn;
   starts: Record<PositionId, Point>;
   targets: Record<PositionId, Target>;
+  /** No-contact plays retain hit only as a legacy compatibility anchor. */
+  playKind?: 'contact' | 'no_contact';
   hit: Point;
   hitType: HitType;
   /** Legacy animation value retained until all clients use structured outcomes. */

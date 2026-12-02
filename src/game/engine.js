@@ -18,6 +18,8 @@ let _allTargetsCorrect = false;
 let _solutionReview = null;
 let _solutionAnimationFrame = null;
 let _sharedSolutionPlayback = null;
+let _solutionDisplayPositions=null;
+let _runnerOutcomeResults={};
 let _solutionTrailingTargets = null;
 let _sharedSequencePlayback = null;
 let _solutionAnimationRun = 0;
@@ -47,7 +49,7 @@ let ballSvg=null, ballEl=null, hitMarker=null;
 let animReq=null;
 
 let liveRunners = { first:false, second:false, third:false };
-const { FIELDING_NUMBERS, tokenMetrics, createOffenseNumbers, MARKER_SIZES, positionThrownBall, positionRunnerChip } = window._diqTokenPresentation;
+const { FIELDING_NUMBERS, tokenMetrics, createOffenseNumbers, MARKER_SIZES, positionThrownBall, displayPlaybackPositions, renderRunnerOutcome } = window._diqTokenPresentation;
 const offenseNumbersBySituation = new Map();
 let runnerIdentityAtBase = {first:'first',second:'second',third:'third'};
 let runnersAtDestination = new Set();
@@ -849,7 +851,7 @@ const OUTCOME_RESULT_LABELS = Object.freeze({
   caught_fly:'Caught fly ball', caught_line:'Caught line drive',
   sacrifice_bunt:'Sacrifice bunt', squeeze_bunt:'Squeeze bunt',
   sacrifice_fly:'Sacrifice fly', fielders_choice:"Fielder's choice",
-  double_play:'Double play', error:'Error', other:'Other',
+  double_play:'Double play', error:'Error', other:'Other', pitch:'Pitch', stolen_base:'Stolen base', caught_stealing:'Caught stealing',
 });
 const OUTCOME_DESTINATION_LABELS = Object.freeze({ hold:'Holds', second:'Second base', third:'Third base', home:'Scores', out:'Out' });
 const OUTCOME_BATTER_LABELS = Object.freeze({ 0:'Out', 1:'Safe at first', 2:'Safe at second', 3:'Safe at third', 4:'Scores' });
@@ -955,7 +957,7 @@ function forceSituationSummary(situation){
 }
 function outcomeSummaryText(situation){
   ensureSituationOutcomeModel(situation);if(!situation)return '';
-  const play=situation.playOutcome,batter=OUTCOME_BATTER_LABELS[String(outcomeAdvanceFromBatter(play.batterResult))]||play.batterResult;
+  const play=situation.playOutcome,batter=play.batterResult==='at_bat'?'At bat':OUTCOME_BATTER_LABELS[String(outcomeAdvanceFromBatter(play.batterResult))]||play.batterResult;
   const runners=situation.runnerOutcomes.map(item=>`Runner from ${item.startingBase}: ${OUTCOME_DESTINATION_LABELS[item.result]||item.result}${item.taggedUp?' after tagging up':''}`).join(' · ');
   return `${OUTCOME_RESULT_LABELS[play.result]||play.result}. Batter: ${batter}. ${play.outsRecorded} out${play.outsRecorded===1?'':'s'} recorded.${runners?` ${runners}.`:''}`;
 }
@@ -1225,7 +1227,8 @@ function buildTokens(){
 function placeToken(id){
   const rec = tokens.get(id);
   if (!rec || !rec.pos || !rec.el) return;   // safe if buildTokens hasn't run yet
-  const css = unitToCss(rec.pos);
+  const display=_solutionDisplayPositions?.[id]||rec.pos;
+  const css = unitToCss(display);
   rec.el.style.left = css.left + 'px';
   rec.el.style.top  = css.top  + 'px';
 }
@@ -1561,10 +1564,11 @@ function renderBaseRunners(state, exclude = new Set()){
     m.className='baseRunner';
     m.dataset.base = baseName;
     labelOffensiveChip(m, runnerIdentityAtBase[baseName] || baseName);
-    const display=positionRunnerChip(pos,Object.fromEntries([...tokens].map(([id,rec])=>[id,rec.pos])),tokenMetrics(imgRect.width,imgRect.height));
+    const display=_solutionDisplayPositions?.[runnerIdentityAtBase[baseName]||baseName]||pos;
     const css=unitToCss(display);
     m.style.left=css.left+'px';
     m.style.top =css.top +'px';
+    renderRunnerOutcome(m,_runnerOutcomeResults[runnerIdentityAtBase[baseName]||baseName]);
     wrap.appendChild(m);
   };
 
@@ -1627,11 +1631,14 @@ function applyResolvedSituationOutcome(resolution){
     wrap.dataset.playFinalOuts=String(resolution.finalOuts);
   }
   renderBaseRunners(liveRunners);
-  hideRunner();
+  if(_runnerOutcomeResults.batter==='out'){runnerEl.style.display='block';renderRunnerOutcome(runnerEl,'out');}else{hideRunner();renderRunnerOutcome(runnerEl,null);}
   updateRunnersHudFromLive();
 }
 
 function clearResolvedSituationOutcome(){
+  _runnerOutcomeResults={};wrap?.querySelectorAll('.runner-outcome-badge').forEach(el=>el.remove());
+  _solutionDisplayPositions=null;
+  _noContactOpeningPlayback?.dispose();_noContactOpeningPlayback=null;
   resetRunnerPresentation();
   _animSuppressedBases.clear();
   if(!wrap)return;
@@ -1660,6 +1667,7 @@ function clearBallHitPath(){
   if (!ballSvg) return;
   delete ballSvg.dataset.hitType;
   if (ballEl) ballEl.style.scale = '1';
+  ballSvg.parentElement?.querySelector('.fielding-outcome-status')?.remove();
   ballSvg.innerHTML = '';
 }
 function ensureDefaultHit(){
@@ -1671,7 +1679,7 @@ function ensureDefaultHit(){
 function syncBallToHit(){
   if (!ballEl || !currentSituation) return;
   ensureDefaultHit();
-  const css=unitToCss(currentSituation.hit);
+  const css=unitToCss(currentSituation.playKind==='no_contact'?(currentSituation.starts?.C||DEFAULT_STARTS.C):currentSituation.hit);
   ballEl.style.left=css.left+'px'; ballEl.style.top=css.top+'px';
   ballEl.style.display = (coachUnlocked || gameActive || phase2Active) ? 'block' : 'none';
   ballEl.classList.toggle('locked', !coachUnlocked);
@@ -1706,7 +1714,7 @@ function placeHitMarker(){
   if (hitMarker){ hitMarker.remove(); hitMarker=null; }
   if (!coachUnlocked) return;
   ensureDefaultHit();
-  const css=unitToCss(currentSituation.hit);
+  const css=unitToCss(currentSituation.playKind==='no_contact'?(currentSituation.starts?.C||DEFAULT_STARTS.C):currentSituation.hit);
   hitMarker=document.createElement('div');
   hitMarker.className='hitTarget'; hitMarker.style.left=css.left+'px'; hitMarker.style.top=css.top+'px';
   wrap.appendChild(hitMarker); makeHitMarkerDraggable(hitMarker);
@@ -1745,9 +1753,30 @@ function mapHitTypeToAdvance(hitType){
     default:         return 1;
   }
 }
+let _noContactOpeningPlayback=null;
+function animateNoContactOpening(options={}){
+  _noContactOpeningPlayback?.dispose();
+  const play=window._diqPlayAnimation.openingPlayback(window._diqPlayAnimation.compilePlay(window._diqFromSituation(currentSituation),{showHitFlight:true}));
+  const resolved=resolveSituationOutcome(currentSituation),movers=new Map();
+  for(const id of [...new Set(play.tracks.map(t=>t.id))]){
+    if(id==='batter')continue;
+    _animSuppressedBases.add(id);const el=document.createElement('div');el.className='movingRunner';labelOffensiveChip(el,id);wrap.appendChild(el);movers.set(id,el);
+  }
+  renderBaseRunners(resolved.initialRunners,new Set(movers.keys()));scaleMarkers();
+  clearBallHitPath();
+  const playback=window._diqPlayAnimation.createPlayback(play,value=>{
+    _runnerOutcomeResults=value.runnerOutcomes||{};
+    for(const [id,el] of movers){renderRunnerOutcome(el,value.runnerOutcomes?.[id]);const pos=nativeToCssPoint((_solutionDisplayPositions?.[id]||value.positions[id]));el.style.left=pos.x+'px';el.style.top=pos.y+'px';el.style.display='block';}
+    if(ballEl&&value.ball){const pos=renderedBallPoint(value);ballEl.style.display='block';ballEl.style.left=pos.x+'px';ballEl.style.top=pos.y+'px';}
+  },()=>{}, {now:playNow,requestFrame:requestPlayFrame,cancelFrame:cancelPlayFrame,rate:window._diqPlayAnimation.TEACHING_PLAYBACK_RATE,reducedMotion:options.duration===0,onComplete:()=>{
+    for(const [id,el] of movers){if(_runnerOutcomeResults[id]!=='out')el.remove();_animSuppressedBases.delete(id);}applyResolvedSituationOutcome(resolved);
+  }});
+  _noContactOpeningPlayback=playback;playback.play();
+}
 function animateHit(style, options={}){
   const situation = currentSituation;
   if (!situation) return;
+  if(situation.playKind==='no_contact'){animateNoContactOpening(options);return;}
   ensureDefaultHit();
   if (animReq) cancelPlayFrame(animReq);
   animReq = null;
@@ -1764,6 +1793,7 @@ function animateHit(style, options={}){
   };
   const { sampleBattedBall, hitFlightDuration, hitBounceDuration, TEACHING_PLAYBACK_RATE } = window._diqPlayAnimation;
   const grounded = options.useAuthoredType && authored?.fielding === 'ground';
+  const openingCaught=options.useAuthoredType&&(authored?.fielding==='caught'||!authored?.fielding&&(['caught_fly','caught_line','sacrifice_fly'].includes(situation.playOutcome?.result)||situation.playOutcome?.batterOutType==='catch'));
   const flightDuration = hitFlightDuration(hit.type,situation.boardAnimation?.timingProfile==='distance-v1');
   const animationLength = flightDuration + (grounded ? hitBounceDuration(hit) : 0);
   const rate = flightDuration / (hitFlightDuration(hit.type,true) / TEACHING_PLAYBACK_RATE);
@@ -1777,7 +1807,7 @@ function animateHit(style, options={}){
       return;
     }
     const elapsed = options.duration === 0 ? animationLength : clamp((now-started)*rate,0,animationLength);
-    const frame = sampleBattedBall(hit,elapsed,flightDuration,{grounded});
+    const frame = sampleBattedBall(hit,elapsed,flightDuration,{grounded,caught:openingCaught});
     const ball = nativeToCssPoint(frame.ball);
     ballEl.style.left = `${ball.x}px`;
     ballEl.style.top = `${ball.y}px`;
@@ -1989,7 +2019,8 @@ function animateExistingRunnerFrom(baseName, advance, options={}){
     const runLeg = ()=>{
       if (leg >= legs.length - 1){
         // If finished on "home", remove; otherwise we’ll later redraw statically via renderBaseRunners
-        if (mover && mover.parentNode) mover.remove();
+        _runnerOutcomeResults[baseName]='safe';
+        if(legs.at(-1)==='home')renderRunnerOutcome(mover,'safe');else if (mover && mover.parentNode) mover.remove();
         return resolve();
       }
       const fromName = legs[leg];
@@ -2055,7 +2086,7 @@ function animateExistingRunnerOut(outcome, options={}){
     const duration=Number.isFinite(requestedDuration)
       ?Math.max(0,requestedDuration)
       :clamp(700+Math.hypot(end.x-start.x,end.y-start.y)*0.55,800,1600);
-    const finish=()=>{mover.remove();resolve();};
+    const finish=()=>{if(options.isCancelled?.()){mover.remove();resolve();return;}_runnerOutcomeResults[baseName]='out';mover.style.left=end.x+'px';mover.style.top=end.y+'px';mover.style.opacity='1';renderRunnerOutcome(mover,'out');resolve();};
     if(duration===0){finish();return;}
     let startedAt=playNow();
     const step=(now)=>{
@@ -2105,7 +2136,8 @@ function animateExistingRunnersByOutcome(resolution,onDone,options={}){
 }
 
 function animateBatterOutcome(batterResult,onDone,options={}){
-  animateBatterAdvance(outcomeAdvanceFromBatter(batterResult),()=>onDone?.(batterResult),options);
+  if(batterResult==='at_bat'){hideRunner();onDone?.(batterResult);return;}
+  animateBatterAdvance(outcomeAdvanceFromBatter(batterResult),()=>{_runnerOutcomeResults.batter=batterResult==='out'?'out':'safe';renderRunnerOutcome(runnerEl,_runnerOutcomeResults.batter);onDone?.(batterResult);},options);
 }
 
 /**
@@ -3645,6 +3677,8 @@ function renderSolutionGhosts(){
 }
 
 function cancelSolutionAnimation(){
+  _runnerOutcomeResults={};wrap?.querySelectorAll('.runner-outcome-badge').forEach(el=>el.remove());
+  _solutionDisplayPositions=null;
   if(_solutionTrailingTargets){for(const [id,pos] of Object.entries(_solutionTrailingTargets)){const rec=tokens.get(id);if(rec){rec.pos={...pos};placeToken(id);}}_solutionTrailingTargets=null;}
   _solutionAnimationRun += 1;
   _sharedSolutionPlayback?.dispose();_sharedSolutionPlayback=null;
@@ -3780,9 +3814,9 @@ function watchSolution(){
     playBoard.runners[base]=runnerLeadPoint(base);
     if(playBoard.movements[base])playBoard.movements[base][0].path[0]={...playBoard.runners[base]};
   }
-  if(_solutionReview.hasSeq)playBoard=window._diqSituationAuthoring.positioningSolutionBoard(playBoard);
+  if(_solutionReview.hasSeq&&playBoard.playbackPolicy!=='events-v1')playBoard=window._diqSituationAuthoring.positioningSolutionBoard(playBoard);
   let play;
-  try{play=window._diqPlayAnimation.compilePlay(playBoard,{showHitFlight:true});}
+  try{play=window._diqPlayAnimation.compilePlay(playBoard,{showHitFlight:true});if(_solutionReview.hasSeq&&play.modern)play=window._diqPlayAnimation.positioningPlayback(play);}
   catch(error){
     console.warn('Invalid instructional metadata; using correct-position fallback.',error);
     playBoard=window._diqFromSituation({...currentSituation,boardAnimation:undefined,starts,targets});
@@ -3797,42 +3831,42 @@ function watchSolution(){
     // Position every mover before it can paint: otherwise a new base runner
     // briefly appears at the field container's origin before the first frame.
     const initial=window._diqPlayAnimation.frameAt(play,0);
-    const point=positionRunnerChip(initial.positions[id],initial.positions,tokenMetrics(imgRect.width,imgRect.height));
+    const point=initial.positions[id];
     const css=nativeToCssPoint(point);
     el.style.left=css.x+'px';el.style.top=css.y+'px';el.style.display='block';
     if(id!=='batter')wrap.appendChild(el);
     el.style.opacity='1';movers.set(id,el);
   }
   scaleMarkers();
-  const teachingEnd=window._diqPlayAnimation.solutionTeachingEnd(play);
   let teachingFinished=false;
   function finishTeaching(){
     if(teachingFinished||run!==_solutionAnimationRun)return;
     teachingFinished=true;
-    for(const [id,el] of movers)if(id!=='batter')el.remove();
+    for(const [id,el] of movers)if(id!=='batter'&&_runnerOutcomeResults[id]!=='out')el.remove();
     if(ballEl)ballEl.style.scale='1';
     applyResolvedSituationOutcome(resolvedOutcome);
-    const trailing=teachingEnd<play.duration;
-    if(trailing)_solutionTrailingTargets={C:{...window._diqPlayAnimation.frameAt(play,play.duration).positions.C}};
-    finishSolutionAnimation(run,play.throws.at(-1),trailing?['C']:[]);
+    if(_runnerOutcomeResults.batter==='out'){runnerEl.style.display='block';renderRunnerOutcome(runnerEl,'out');}
+    finishSolutionAnimation(run,play.throws.at(-1));
   }
   _sharedSolutionPlayback=window._diqPlayAnimation.createPlayback(play,value=>{
     if(run!==_solutionAnimationRun)return;
     if(teachingFinished){const rec=tokens.get('C');if(rec&&_solutionTrailingTargets){rec.pos={...value.positions.C};placeToken('C');}return;}
+    _runnerOutcomeResults=value.runnerOutcomes||{};
+    _solutionDisplayPositions=displayPlaybackPositions(value.positions,tokenMetrics(imgRect.width,imgRect.height),value.spacingProgress||0);
     for(const id of POS_IDS){const rec=tokens.get(id);if(rec){rec.pos={...value.positions[id]};placeToken(id);}}
-    for(const [id,el] of movers){const pos=nativeToCssPoint(positionRunnerChip(value.positions[id],value.positions,tokenMetrics(imgRect.width,imgRect.height)));el.style.left=pos.x+'px';el.style.top=pos.y+'px';
+    for(const [id,el] of movers){renderRunnerOutcome(el,value.runnerOutcomes?.[id]);const pos=nativeToCssPoint((_solutionDisplayPositions?.[id]||value.positions[id]));el.style.left=pos.x+'px';el.style.top=pos.y+'px';
       const retired=id==='batter'?resolvedOutcome.batterResult==='out':resolvedOutcome.runnerOutcomes?.some(outcome=>outcome.startingBase===id&&outcome.result==='out');
-      if(retired){const track=play.tracks.filter(track=>track.id===id).at(-1);if(track){const progress=Math.min(1,(value.time-track.start)/(track.duration||1));el.style.opacity=String(progress<0.82?1:Math.max(0,1-(progress-0.82)/0.18));}}
+      if(retired){const track=play.tracks.filter(track=>track.id===id).at(-1);if(track){const progress=Math.min(1,(value.time-track.start)/(track.duration||1));el.style.opacity=String(value.runnerOutcomes?.[id]==='out'?1:play.modern?(progress<1?1:.35):progress<0.82?1:Math.max(0,1-(progress-0.82)/0.18));}}
     }
     if(value.ball&&ballEl){ballEl.classList.toggle('is-thrown',!!value.ballThrow);ballEl.style.display='block';const pos=renderedBallPoint(value);ballEl.style.left=pos.x+'px';ballEl.style.top=pos.y+'px';ballEl.style.scale=String(value.scale);}
     if(ballSvg&&playBoard.battedBall){
       window._diqPaintHitVisuals(ballSvg,value,playBoard.battedBall.type,nativeToCssPoint);
     }
     window._diqTokenPresentation.renderRelayCue(tokens,value,true);
-    if(value.time>=teachingEnd)finishTeaching();
+    // Keep every actor on its authored track until the full play and final spacing finish.
   },()=>{}, {
     now:playNow,requestFrame:requestPlayFrame,cancelFrame:cancelPlayFrame,reducedMotion:duration===0,
-    rate:window._diqPlayAnimation.TEACHING_PLAYBACK_RATE,
+    finalSpacing:true,rate:window._diqPlayAnimation.TEACHING_PLAYBACK_RATE,
     onComplete:()=>{
       if(run!==_solutionAnimationRun)return;
       finishTeaching();
